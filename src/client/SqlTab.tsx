@@ -74,8 +74,8 @@ export default function SqlTab({
       { label: '前 50 行', sql: `SELECT * FROM ${quoteIdent(table)} LIMIT 50;` },
       { label: '行数统计', sql: `SELECT count(*) AS n FROM ${quoteIdent(table)};` },
       {
-        label: '各表行数（近似）',
-        sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+        label: '查看索引',
+        sql: "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY tbl_name, name;",
       },
     ],
     [table],
