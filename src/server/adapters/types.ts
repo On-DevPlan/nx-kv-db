@@ -8,7 +8,7 @@ import type {
   SqliteRowChange,
   SqliteTablePage,
   SqliteTableStructure,
-} from 'nx-kv/plugin-sdk';
+} from '../sqlite.js';
 
 /** 支持的数据库种类（后续可扩展 'mysql' | 'redis'）。 */
 export type DbKind = 'sqlite';

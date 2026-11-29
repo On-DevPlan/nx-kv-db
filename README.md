@@ -33,7 +33,7 @@ nx-kv plugin add D:\path\to\nx-kv-db
 
 ## 开发
 
-插件只依赖 nx-kv 宿主提供的 `nx-kv/plugin-sdk` 与 `nx-kv/plugin-sdk/client`，构建期从 npm 安装宿主包：
+插件只依赖 nx-kv 宿主提供的 `nx-kv/plugin-sdk` 与 `nx-kv/plugin-sdk/client`（插件生命周期 / UI 类型），构建期从 npm 安装宿主包：
 
 ```json
 {
@@ -42,6 +42,9 @@ nx-kv plugin add D:\path\to\nx-kv-db
 ```
 
 这些子路径 SDK 在构建时会被内联进产物，因此发布出去的包不依赖宿主版本，运行期只要求宿主 API 版本匹配（`nxkv.api = "^1"`）。
+
+SQLite 的解析、行级 CRUD 与 SQL 执行都在本仓库的 `src/server/sqlite.ts`，属于插件自己的数据库实现；
+宿主 / 插件 SDK 只提供插件生命周期、UI 外壳与 pretask / gettask 切入点，不内置数据库适配器。
 
 本地联调宿主未发布的新改动时，可临时改成 `file:` 依赖指向宿主仓库：
 

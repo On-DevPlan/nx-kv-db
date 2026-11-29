@@ -1,6 +1,6 @@
 {
   "name": "nx-kv-db",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "nx-kv 外部数据库插件：浏览、编辑与查询本机 SQLite 数据库（数据网格 / 结构 / SQL）",
   "keywords": ["nx-kv", "plugin", "sqlite", "database", "db-browser"],
   "repository": {
