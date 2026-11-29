@@ -1,0 +1,354 @@
+/* 数据库插件 UI —— 前缀 .kvdb-，复用宿主 CSS 变量。紧凑、现代，全屏由宿主按钮切换。 */
+
+.kvdb-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: calc(100vh - 150px);
+  min-height: 520px;
+  padding: 2px;
+  box-sizing: border-box;
+  color: var(--ink, #222);
+  font-size: 12.5px;
+}
+.plugin-page-host.is-fullscreen .kvdb-page {
+  height: calc(100vh - 56px);
+  min-height: 0;
+}
+
+/* ---- 顶栏 / 输入 ---- */
+.kvdb-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
+.kvdb-input {
+  flex: 1;
+  min-width: 240px;
+  height: 30px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--paper, #fff);
+  color: var(--ink, #222);
+  font: inherit;
+  font-size: 12px;
+}
+.kvdb-input:focus { outline: none; border-color: var(--mdw-accent-line, #B7D4C8); }
+.kvdb-input-sm { width: 100%; flex: none; height: 28px; font-size: 11.5px; }
+.kvdb-select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--paper, #fff);
+  color: var(--ink, #222);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+/* ---- 按钮 ---- */
+.kvdb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--paper, #fff);
+  color: var(--ink-2, #4B515A);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kvdb-btn:hover:not(:disabled) { border-color: var(--mdw-accent-line, #B7D4C8); color: var(--ink, #222); }
+.kvdb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.kvdb-btn-primary { background: var(--mdw-accent, #2F6F5E); border-color: transparent; color: #fff; font-weight: 600; }
+.kvdb-btn-primary:hover:not(:disabled) { color: #fff; filter: brightness(1.06); }
+.kvdb-btn-sm { height: 22px; padding: 0 7px; font-size: 10.5px; border-radius: 6px; }
+
+/* ---- 最近文件 ---- */
+.kvdb-recents { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.kvdb-recents-label { font-size: 10.5px; color: var(--mid, #8A8578); }
+.kvdb-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 280px;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 999px;
+  background: var(--soft, #F1F0EC);
+  overflow: hidden;
+}
+.kvdb-chip-open {
+  border: 0;
+  background: transparent;
+  padding: 2px 8px;
+  color: var(--ink-2, #4B515A);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kvdb-chip-open:hover { color: var(--mdw-accent, #2F6F5E); }
+.kvdb-chip-x {
+  border: 0;
+  border-left: 1px solid var(--line, #E4E2DC);
+  background: transparent;
+  padding: 2px 6px;
+  color: var(--mid, #8A8578);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+.kvdb-chip-x:hover { color: var(--danger, #B42318); }
+
+/* ---- 概览条 ---- */
+.kvdb-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.kvdb-file {
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--mid, #8A8578);
+}
+.kvdb-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--soft, #F1F0EC);
+  color: var(--mid, #8A8578);
+  font-size: 9.5px;
+  line-height: 1.7;
+}
+.kvdb-muted { font-size: 11px; color: var(--mid, #8A8578); }
+.kvdb-spacer { flex: 1; }
+
+/* ---- 左侧列表 + 右侧工作区 ---- */
+.kvdb-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 10px;
+}
+.kvdb-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 10px;
+  background: var(--paper, #fff);
+  overflow: hidden;
+}
+.kvdb-side-head { padding: 7px; border-bottom: 1px solid var(--line, #E4E2DC); flex: none; }
+.kvdb-side-list { flex: 1; min-height: 0; overflow: auto; padding: 4px; }
+.kvdb-side-empty { padding: 10px 8px; }
+.kvdb-table-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink, #222);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kvdb-table-row:hover { background: var(--soft, #F1F0EC); }
+.kvdb-table-row.is-active { background: var(--mdw-accent-soft, #E8F2EE); color: var(--mdw-accent, #2F6F5E); }
+.kvdb-table-type {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--soft, #F1F0EC);
+  color: var(--mid, #8A8578);
+  font-size: 9px;
+  line-height: 1.7;
+}
+.kvdb-table-type.view { background: #F7F1DF; color: #6B5A2E; }
+.kvdb-table-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.kvdb-table-count { flex: none; font-size: 9.5px; color: var(--faint, #B6B1A6); }
+
+.kvdb-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 10px;
+  background: var(--paper, #fff);
+  overflow: hidden;
+}
+.kvdb-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line, #E4E2DC);
+}
+.kvdb-tab {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 5px 11px;
+  color: var(--mid, #8A8578);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.kvdb-tab:hover { background: var(--soft, #F1F0EC); }
+.kvdb-tab.is-active { background: var(--mdw-accent-soft, #E8F2EE); color: var(--mdw-accent, #2F6F5E); font-weight: 600; }
+.kvdb-tab-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ---- 数据页 ---- */
+.kvdb-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 7px; padding: 8px; overflow: hidden; }
+.kvdb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.kvdb-table-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #222);
+}
+.kvdb-grid-wrap { flex: 1; min-height: 180px; }
+.kvdb-grid { width: 100%; height: 100%; }
+.kvdb-grid.ag-theme-quartz {
+  --ag-font-size: 11.5px;
+  --ag-font-family: inherit;
+  --ag-accent-color: var(--mdw-accent, #2F6F5E);
+  --ag-row-height: 28px;
+  --ag-header-height: 30px;
+  --ag-border-radius: 8px;
+  --ag-wrapper-border-radius: 8px;
+}
+.kvdb-pager { display: flex; align-items: center; justify-content: center; gap: 10px; flex: none; }
+
+.kvdb-note { padding: 6px 9px; border-radius: 7px; background: var(--soft, #F1F0EC); color: var(--mid, #8A8578); font-size: 11px; }
+.kvdb-note-warn { background: #FCF3F2; color: #9A3B32; }
+.kvdb-error {
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid #E7C4C0;
+  border-radius: 7px;
+  background: #FCF3F2;
+  color: #9A3B32;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+.kvdb-empty {
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint, #B6B1A6);
+  font-size: 11.5px;
+}
+
+/* ---- 结构页 ---- */
+.kvdb-structure { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 14px; }
+.kvdb-sec { display: flex; flex-direction: column; gap: 6px; }
+.kvdb-sec-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2, #4B515A); display: flex; align-items: center; gap: 6px; }
+.kvdb-code {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--soft, #F8F7F3);
+  color: var(--ink-2, #4B515A);
+  font: 400 11.5px/1.6 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.kvdb-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.kvdb-tbl th,
+.kvdb-tbl td { padding: 5px 8px; border-bottom: 1px solid var(--line, #E4E2DC); text-align: left; vertical-align: top; }
+.kvdb-tbl th { color: var(--mid, #8A8578); font-weight: 600; background: var(--soft, #F8F7F3); white-space: nowrap; }
+.kvdb-tbl code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.kvdb-num { color: var(--faint, #B6B1A6); width: 36px; }
+.kvdb-sql-cell code { word-break: break-all; color: var(--mid, #8A8578); }
+
+/* ---- SQL 页 ---- */
+.kvdb-sql { gap: 8px; }
+.kvdb-check { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2, #4B515A); cursor: pointer; }
+.kvdb-check input { margin: 0; accent-color: var(--mdw-accent, #2F6F5E); }
+.kvdb-sql-input {
+  flex: none;
+  height: 118px;
+  min-height: 70px;
+  resize: vertical;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--paper, #fff);
+  color: var(--ink, #222);
+  font: 400 12px/1.55 ui-monospace, Consolas, monospace;
+}
+.kvdb-sql-input:focus { outline: none; border-color: var(--mdw-accent-line, #B7D4C8); }
+.kvdb-history { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; flex: none; }
+.kvdb-history-label { font-size: 10.5px; color: var(--mid, #8A8578); }
+.kvdb-results { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.kvdb-stmt {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line, #E4E2DC);
+  border-radius: 8px;
+  background: var(--paper, #fff);
+  overflow: hidden;
+}
+.kvdb-stmt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  background: var(--soft, #F8F7F3);
+  border-bottom: 1px solid var(--line, #E4E2DC);
+}
+.kvdb-stmt-sql {
+  min-width: 0;
+  max-width: 54%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11px ui-monospace, Consolas, monospace;
+  color: var(--mid, #8A8578);
+}
+.kvdb-stmt-error { color: var(--danger, #B42318); font-size: 11px; }
+.kvdb-stmt-ok { padding: 8px 10px; }
+.kvdb-result-grid { height: 240px; min-height: 160px; }
+
+/* ---- 欢迎页 ---- */
+.kvdb-welcome {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px;
+}
+.kvdb-welcome-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink, #222); }
+.kvdb-welcome p { margin: 0; line-height: 1.7; }
+.kvdb-welcome-list { margin: 0; padding-left: 18px; color: var(--ink-2, #4B515A); font-size: 12px; line-height: 1.9; }
+
+/* 窄屏：侧栏与主区上下排 */
+@media (max-width: 900px) {
+  .kvdb-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, 34%) minmax(0, 1fr); }
+  .kvdb-page { height: auto; min-height: 640px; }
+}

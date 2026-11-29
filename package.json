@@ -1,0 +1,64 @@
+{
+  "name": "nx-kv-db",
+  "version": "0.1.0",
+  "description": "nx-kv 外部数据库插件：浏览、编辑与查询本机 SQLite 数据库（数据网格 / 结构 / SQL）",
+  "keywords": ["nx-kv", "plugin", "sqlite", "database", "db-browser"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/On-DevPlan/nx-kv-db.git"
+  },
+  "homepage": "https://github.com/On-DevPlan/nx-kv-db",
+  "bugs": {
+    "url": "https://github.com/On-DevPlan/nx-kv-db/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "nxkv": {
+    "api": "^1",
+    "server": "dist/server/index.js",
+    "client": "dist/client/client.js",
+    "style": "dist/client/style.css"
+  },
+  "exports": {
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:server": "tsc -p tsconfig.server.json && vite build --config vite.server.config.ts",
+    "build:client": "vite build --config vite.config.ts",
+    "build": "npm run build:server && npm run build:client && node scripts/check-bundles.mjs",
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "prepublishOnly": "npm run build && npm run test"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "ag-grid-community": "32.3.3",
+    "ag-grid-react": "32.3.3",
+    "nx-kv": "^0.75.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.0"
+  }
+}
