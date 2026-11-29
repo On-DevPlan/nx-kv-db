@@ -34,8 +34,8 @@ importers:
         specifier: 32.3.3
         version: 32.3.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       nx-kv:
-        specifier: ^0.75.0
-        version: 0.75.0
+        specifier: ^0.76.0
+        version: 0.76.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -476,8 +476,8 @@ packages:
   neo-async@2.6.2:
     resolution: {integrity: sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==}
 
-  nx-kv@0.75.0:
-    resolution: {integrity: sha512-TOk5d1McJBE4v6055OnggDEms8rTuIOxls455MaxQg93nMkHwIVfSZgMGPkeAvB7dpbKRNyi1ey04MhpVyWBcA==}
+  nx-kv@0.76.0:
+    resolution: {integrity: sha512-wDuv72vxGo2/Z1b8WHNyZ+0nQbOV4ktcfhKCvL7YAWmgqv9yIDv1eVQERQOkOjbhEhxAt8pYdGXVPKM3Zbjgpw==}
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -913,7 +913,7 @@ snapshots:
 
   neo-async@2.6.2: {}
 
-  nx-kv@0.75.0:
+  nx-kv@0.76.0:
     dependencies:
       flexlayout-react: 0.11.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       handlebars: 4.7.10

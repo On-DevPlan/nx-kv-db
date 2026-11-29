@@ -37,7 +37,7 @@ nx-kv plugin add D:\path\to\nx-kv-db
 
 ```json
 {
-  "devDependencies": { "nx-kv": "^0.75.0" }
+  "devDependencies": { "nx-kv": "^0.76.0" }
 }
 ```
 
@@ -55,6 +55,18 @@ SQLite 的解析、行级 CRUD 与 SQL 执行都在本仓库的 `src/server/sqli
 ```
 
 此时宿主仓库需先构建 SDK（`cd ..\nx-kv` → `pnpm run build:packages`），再回到本仓库安装。
+
+### 独立开发（无需 nx-kv 源码）
+
+```powershell
+pnpm install
+pnpm dev          # = nx-kv plugin dev .：隔离存储 + 插件页 + RPC + 热刷新
+pnpm dev:check    # = nx-kv plugin dev . --check：清单 / 产物 / 加载 / RPC 契约检查
+```
+
+`plugin dev` 只加载本插件，dev SQLite 落在系统临时目录，不写 `~/.nx-kv`、也不登记 `plugin add`；
+修改 `dist/client` / `dist/server` 后自动刷新 / 重载。需要联调完整任务面板时，再
+`nx-kv plugin add <本目录>` + `nx-kv serve`。
 
 ```powershell
 pnpm install

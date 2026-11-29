@@ -63,7 +63,7 @@ function objectOf(raw: unknown): Record<string, unknown> {
 
 export default definePlugin({
   id: PLUGIN_ID,
-  version: '0.1.0',
+  version: '0.1.2',
   api: '^1',
   name: '数据库',
   description: '浏览、编辑与查询本机 SQLite 数据库：表 / 视图列表、可编辑数据网格、结构与 SQL 多结果集。',
