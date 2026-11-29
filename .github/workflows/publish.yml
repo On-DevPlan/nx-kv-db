@@ -5,6 +5,8 @@ name: Publish to npm
 on:
   push:
     branches: [main]
+  # 配好 NPM_TOKEN 后可在 Actions 页手动触发，不必再 push 一次。
+  workflow_dispatch:
 
 permissions:
   contents: write   # 补建 tag
