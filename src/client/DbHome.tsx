@@ -116,6 +116,16 @@ export default function DbHome({ api }: { api: PluginClientApi }) {
 
   return (
     <div className="kvdb-page">
+      {/* 页头沿用宿主的页框口径（图标 + 标题 + 说明），与目录批注 / 技能引用两个设置页对齐（#225） */}
+      <div className="kvdb-head">
+        <div className="title-block">
+          <h2>
+            <span className="plug-h2-ico">{api.renderIcon?.('database', 18)}</span>数据库管理
+          </h2>
+          <p className="kvdb-sub">浏览 / 编辑本机 SQLite 库：数据网格、结构与 SQL。</p>
+        </div>
+      </div>
+
       <div className="kvdb-topbar">
         <input
           className="kvdb-input"
