@@ -340,18 +340,19 @@
 .kvdb-result-grid { height: 240px; min-height: 160px; }
 
 /* ---- 欢迎页 ----
-   顶对齐 + 左对齐：原来 flex:1 + justify-content:center + margin:0 auto，
-   欢迎块整个浮在页面中间，上下左右各留一大片空白，看着像布局坏了（#225）。
-   现在贴着页头下方开始读，左缘跟上面的路径栏同一条线。 */
+   顶对齐 + 左右跟着容器走（#228 / #230）：原来 flex:1 + justify-content:center +
+   margin:0 auto，欢迎块整个浮在页面中间，上下左右各留一大片空白，看着像布局坏了。
+   现在贴着页头下方开始读，左右缘跟容器一致；正文文字保持可读行宽（同宿主 .page-desc 的 820px 口径）。 */
 .kvdb-welcome {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 760px;
   margin: 0;
   padding: 4px 0 0;
 }
+.kvdb-welcome p,
+.kvdb-welcome-list { max-width: 820px; }
 .kvdb-welcome-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink, #222); }
 .kvdb-welcome p { margin: 0; line-height: 1.7; }
 .kvdb-welcome-list { margin: 0; padding-left: 18px; color: var(--ink-2, #4B515A); font-size: 12px; line-height: 1.9; }
