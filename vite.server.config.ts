@@ -19,7 +19,8 @@ export default defineConfig({
       fileName: () => 'index.js',
     },
     rollupOptions: {
-      external: [/^node:/],
+      // pg 是运行期依赖（CJS + 可选原生模块），不内联：随 npm 包一起装，宿主加载插件时解析得到。
+      external: [/^node:/, 'pg'],
     },
   },
 });

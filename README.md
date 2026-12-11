@@ -1,14 +1,19 @@
 # nx-kv-db
 
-nx-kv 的外部数据库插件：在面板里浏览、编辑和查询本机 SQLite 数据库。
+nx-kv 的外部数据库插件：在面板里浏览、编辑和查询本机 SQLite 数据库与 PostgreSQL 数据库。
 
 ## 功能
+
+- **两种数据库，同一套界面**：SQLite 走文件路径，PostgreSQL 走已登记的连接；适配器层同形，界面不分叉。
+- **两层页面（按栈的深度分高低频）**：入口页（选数据源，宿主侧栏唯一入口）→ 工作台（浏览表 / 数据 / 结构 / SQL）与连接设置（登记与整理连接，低频）。这两页从入口页进入，彼此并列。
 
 - **概览与导航**：输入绝对路径打开任意 SQLite 文件；左侧列出表 / 视图，支持搜索、行数与类型标记；打开后自动概览并选中第一张表。
 - **数据网格（AG Grid Community）**：普通 rowid 表支持行内编辑，单元格修改先累计为 dirty，可一键保存 / 撤销；支持新增行、勾选删除、刷新。服务端分页 200 行/页。
 - **结构**：查看 DDL、列（类型 / 非空 / 主键 / 默认值）、索引与外键。
+- **建表**：工作台左侧表列表末位是「新建表（SQL）」，点它跳到 SQL 页并填好建表模板（按库类型分别给 PostgreSQL 与 SQLite 的写法）。
 - **SQL**：多行编辑器，支持多语句与多结果集；默认只读执行，可显式切换到写模式；显示每条语句的影响行数 / rowid / 错误 / 耗时；结果可导出 CSV / JSON。
-- **最近记录**：最近打开的文件（可移除）与最近执行的 SQL（可回填 / 清空）保存在插件自有存储里。
+- **最近记录**：最近打开的数据源与最近执行的 SQL 文本保存在插件自有存储里，入口页按它排序。
+- **PostgreSQL 连接**：在「连接设置」页登记（主机 / 端口 / 用户 / 口令 / 数据库 / schema / SSL），可测试连通性、可拖拽排序；删除是软删（进回收箱，可撤回）。口令只留在插件自己的库里，不回传到界面。
 - **全屏**：插件在宿主注册 `fullscreen: true` 的页面，由宿主提供全屏按钮（Esc 退出）。
 
 ## 安装
@@ -43,7 +48,7 @@ nx-kv plugin add D:\path\to\nx-kv-db
 
 这些子路径 SDK 在构建时会被内联进产物，因此发布出去的包不依赖宿主版本，运行期只要求宿主 API 版本匹配（`nxkv.api = "^1"`）。
 
-SQLite 的解析、行级 CRUD 与 SQL 执行都在本仓库的 `src/server/sqlite.ts`，属于插件自己的数据库实现；
+SQLite 的解析、行级 CRUD 与 SQL 执行都在本仓库的 `src/server/sqlite*.ts`（公共底座 / 概览与结构 / 行与查询三个文件），属于插件自己的数据库实现；PostgreSQL 实现同理拆在 `src/server/pg-*.ts` 与 `src/server/postgres.ts`；
 宿主 / 插件 SDK 只提供插件生命周期、UI 外壳与 pretask / gettask 切入点，不内置数据库适配器。
 
 本地联调宿主未发布的新改动时，可临时改成 `file:` 依赖指向宿主仓库：
@@ -71,7 +76,8 @@ pnpm dev:check    # = nx-kv plugin dev . --check：清单 / 产物 / 加载 / RP
 ```powershell
 pnpm install
 pnpm build     # tsc 类型检查 / 声明 + 打包 server（单文件 ESM）与 client（IIFE）
-pnpm test      # node:sqlite 造临时库，覆盖安全 / 概览 / 分页 / 结构 / CRUD / 查询
+pnpm test      # node:sqlite 造临时库；PostgreSQL 用 PGlite（WASM 真 Postgres）开 wire 端口，
+               # pg 驱动真连真跑，覆盖概览 / 分页 / 结构 / CRUD / 多语句 / 只读兜底
 npm pack --dry-run
 ```
 
@@ -87,19 +93,32 @@ React / ReactDOM / jsx-runtime 由宿主通过全局 `NxkvReact` / `NxkvReactDOM
 ## 安全说明
 
 - **路径校验**：只接受绝对路径；文件必须存在且是普通文件；先校验 SQLite 3 文件头（`SQLite format 3`）再打开。
-- **只读开关**：SQL 页默认使用只读连接（`PRAGMA query_only` 语义由只读打开保证），写语句会被 SQLite 拒绝；切换到写模式才会执行写入。
-- **行编辑边界**：只有普通 rowid 表允许行编辑；视图、`WITHOUT ROWID` 表只读。更新时主键列与未知列会被忽略，不会拼进 SQL。
+- **只读开关**：SQL 页默认使用只读事务（SQLite 用只读连接，PostgreSQL 用 `BEGIN READ ONLY` 并拒绝事务控制语句），写语句会被数据库拒绝；切换到写模式才会执行写入（写模式成功才 COMMIT，任一句出错则整批回滚）。
+- **行编辑边界**：SQLite 只有普通 rowid 表、PostgreSQL 只有带主键的表允许行编辑；视图、`WITHOUT ROWID` 表、无主键表只读。更新时主键列与未知列会被忽略，不会拼进 SQL。
+- **行身份**：SQLite 用 rowid，PostgreSQL 用主键值的 JSON（`ctid` 在 UPDATE 后会变，不能当身份）。客户端不解释行身份，原样透传给服务端。时间戳 / bytea 主键也按原始值参与身份（时间戳按文本取回，保留微秒）。
+- **PostgreSQL 口令**：口令存在插件自己的 SQLite（`kvdb_connections`）里，明文；也可以填环境变量名（如 `PGPASSWORD`）改从环境变量取，避免落盘。这是本机可信工具的取舍——要更强保证请用环境变量那一项。连接默认 `ssl` 关闭；开了 SSL 也不校验服务端证书（本机 / 内网工具取舍）。
 - **标识符转义**：表 / 视图名先查 `sqlite_master` 白名单，再用双引号转义；SQL 页是用户主动输入，属于本机可信操作，请自行确认后再执行写语句。
 - **插件自有存储**：只记录最近文件路径与最近 SQL 文本，不复制用户数据库内容。
-- **DB 适配器扩展**：服务端通过 `DbAdapter`（`kind` / `label` + open / rows / structure / CRUD / query）抽象驱动，本期只内置 `sqlite`；未来可新增 MySQL / Redis 适配器文件并在 `src/server/adapters/index.ts` 登记。
+- **DB 适配器扩展**：服务端通过 `DbAdapter`（`kind` / `label` + open / rows / structure / CRUD / query）抽象驱动，已内置 `sqlite` 与 `postgres`；未来可新增 MySQL / Redis 适配器文件并在 `src/server/adapters/index.ts` 登记。适配器方法允许同步或异步返回（SQLite 同步、PostgreSQL 异步）。
+- **结构页 DDL**：SQLite 给的是库里的原始建表语句；PostgreSQL 没有对应字段，按目录（列 / 主键 / 默认值）**近似重建**，不保证包含唯一约束、检查约束与外键——要精确 DDL 请用 `pg_dump`。
+- **PostgreSQL 标识符**：表 / 视图先查 `pg_class` 白名单再逐段双引号转义；schema 限定名按目录里的实际关系解析，不靠字符串切分。
 
-## 全屏
+## 页面与全屏
 
-`src/client/index.tsx` 注册：
+`src/client/index.tsx` 注册三个页（宿主侧栏只挂一条）：
 
 ```ts
-pages: { home: { title: '数据库', fullscreen: true } }
+components: { home: HomePage, database: DatabasePage, connections: ConnectionsPage },
+pages: {
+  home: { title: '数据库', fullscreen: true },
+  database: { title: '数据库 · 浏览', fullscreen: true },
+  connections: { title: '数据库 · 连接设置', fullscreen: true },
+},
+sidebar: [{ id: 'db', label: '数据库', icon: 'database', page: 'home', order: 30 }],
 ```
+
+进出路径：侧栏 → `home`（入口页）→ 选数据源 → `database`（工作台）；`home` 里还有「连接设置」→ `connections`（低频）。
+`database` 与 `connections` 是入口页下的并列第 2 层，都有「回入口页」。刷新页面会丢当前数据源（模块级 store），工作台页会提示回入口页重选。
 
 宿主据此在页面右下角显示「全屏 / 退出全屏」按钮，并支持 Esc 退出；全屏只改变宿主页面外壳，不卸载页面组件，编辑状态不会丢失。
 

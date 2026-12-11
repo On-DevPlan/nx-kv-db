@@ -1,16 +1,16 @@
 // 结构 tab：DDL / 列 / 索引 / 外键。
 import { useEffect, useState } from 'react';
 import type { PluginClientApi } from 'nx-kv/plugin-sdk/client';
-import type { TableInfo, TableStructure } from './types.js';
-import { errText } from './utils.js';
+import type { DbTargetRef, TableInfo, TableStructure } from './types.js';
+import { errText, targetParams } from './utils.js';
 
 interface StructureTabProps {
   api: PluginClientApi;
-  dbPath: string;
+  target: DbTargetRef;
   table: TableInfo;
 }
 
-export default function StructureTab({ api, dbPath, table }: StructureTabProps) {
+export default function StructureTab({ api, target, table }: StructureTabProps) {
   const [structure, setStructure] = useState<TableStructure | null>(null);
   const [error, setError] = useState('');
 
@@ -20,7 +20,7 @@ export default function StructureTab({ api, dbPath, table }: StructureTabProps) 
     setError('');
     void (async () => {
       try {
-        const res = await api.rpc<TableStructure>('structure', { path: dbPath, table: table.name });
+        const res = await api.rpc<TableStructure>('structure', { ...targetParams(target), table: table.name });
         if (alive) setStructure(res);
       } catch (e) {
         if (alive) setError(errText(e));
@@ -29,7 +29,7 @@ export default function StructureTab({ api, dbPath, table }: StructureTabProps) 
     return () => {
       alive = false;
     };
-  }, [api, dbPath, table.name]);
+  }, [api, target, table.name]);
 
   if (error) return <div className="kvdb-error">{error}</div>;
   if (!structure) return <div className="kvdb-empty">加载结构…</div>;

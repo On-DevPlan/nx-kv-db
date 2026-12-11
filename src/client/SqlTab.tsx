@@ -3,12 +3,13 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ColDef } from 'ag-grid-community';
 import type { PluginClientApi } from 'nx-kv/plugin-sdk/client';
 import { DbGrid } from './Grid.js';
-import type { QueryResult, RecentQuery, StatementResult } from './types.js';
-import { downloadText, errText, oneLine, toCsv } from './utils.js';
+import { Icon } from './icons/index.js';
+import type { DbTargetRef, QueryResult, RecentQuery, StatementResult } from './types.js';
+import { downloadText, errText, oneLine, targetParams, toCsv } from './utils.js';
 
 interface SqlTabProps {
   api: PluginClientApi;
-  dbPath: string;
+  target: DbTargetRef;
   tableName: string;
   sql: string;
   setSql: (value: string) => void;
@@ -16,7 +17,7 @@ interface SqlTabProps {
   setReadOnly: (value: boolean) => void;
   result: QueryResult | null;
   setResult: (value: QueryResult | null) => void;
-  /** 写模式下执行过后通知外层刷新概览行数。 */
+  /** 写模式下执行过后通知外层刷新概览（行数与表结构都可能变）。 */
   onMutated?: () => void;
 }
 
@@ -49,7 +50,7 @@ function ResultGrid({ statement }: { statement: StatementResult }) {
 
 export default function SqlTab({
   api,
-  dbPath,
+  target,
   tableName,
   sql,
   setSql,
@@ -64,8 +65,35 @@ export default function SqlTab({
   const [history, setHistory] = useState<RecentQuery[]>([]);
 
   const table = tableName || 'your_table';
-  const examples = useMemo(
-    () => [
+  // postgres 的表名是「schema.table」：示例里要拆成两段，别把整段当一个标识符
+  // （信息模式按 schema + table 两个字段查，标识符要逐段转义）。
+  const [pgSchema, pgTable] = useMemo(() => {
+    const raw = String(tableName || '');
+    const dot = raw.indexOf('.');
+    if (dot > 0) return [raw.slice(0, dot), raw.slice(dot + 1)];
+    return ['public', raw || 'your_table'];
+  }, [tableName]);
+  // 示例随数据库种类走：sqlite 的目录在 sqlite_master，postgres 在 information_schema。
+  const examples = useMemo(() => {
+    if (target.kind === 'postgres') {
+      return [
+        {
+          label: '列出表与视图',
+          sql: `SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = '${pgSchema.replace(/'/g, "''")}' ORDER BY table_name;`,
+        },
+        {
+          label: '查看列',
+          sql: `SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = '${pgSchema.replace(/'/g, "''")}' AND table_name = '${pgTable.replace(/'/g, "''")}' ORDER BY ordinal_position;`,
+        },
+        { label: '前 50 行', sql: `SELECT * FROM ${quoteIdent(pgSchema)}.${quoteIdent(pgTable)} LIMIT 50;` },
+        { label: '行数统计', sql: `SELECT count(*) AS n FROM ${quoteIdent(pgSchema)}.${quoteIdent(pgTable)};` },
+        {
+          label: '查看索引',
+          sql: `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = '${pgSchema.replace(/'/g, "''")}' AND tablename = '${pgTable.replace(/'/g, "''")}' ORDER BY indexname;`,
+        },
+      ];
+    }
+    return [
       {
         label: '列出表与视图',
         sql: "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name;",
@@ -77,9 +105,8 @@ export default function SqlTab({
         label: '查看索引',
         sql: "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY tbl_name, name;",
       },
-    ],
-    [table],
-  );
+    ];
+  }, [table, target.kind, pgSchema, pgTable]);
 
   useEffect(() => {
     let alive = true;
@@ -105,7 +132,7 @@ export default function SqlTab({
     setBusy(true);
     setError('');
     try {
-      const res = await api.rpc<QueryResult>('query', { path: dbPath, sql: text, limit: 200, readOnly });
+      const res = await api.rpc<QueryResult>('query', { ...targetParams(target), sql: text, limit: 200, readOnly });
       setResult(res);
       const failed = res.statements.some((item) => item.error);
       if (!failed) {
@@ -116,7 +143,9 @@ export default function SqlTab({
           /* 历史写入失败不影响结果 */
         }
       }
-      if (!readOnly && res.statements.some((item) => item.kind === 'change' && item.changes > 0)) {
+      // DDL（建表 / 改结构）不报行数（changes=0），但表列表会变，
+// 所以按「有写语句且没报错」判定刷新，不看影响行数。
+      if (!readOnly && res.statements.some((item) => item.kind === 'change' && !item.error)) {
         onMutated?.();
       }
     } catch (e) {
@@ -145,10 +174,11 @@ export default function SqlTab({
   return (
     <div className="kvdb-panel kvdb-sql">
       <div className="kvdb-bar">
-        <button type="button" className="kvdb-btn kvdb-btn-primary" onClick={() => void run()} disabled={busy}>
+        <button type="button" className="kvdb-btn kvdb-btn-strong" onClick={() => void run()} disabled={busy}>
+          <Icon name="play" size={13} />
           {busy ? '执行中…' : '执行'}
         </button>
-        <label className="kvdb-check" title="默认只读连接：写语句会被 SQLite 拒绝">
+        <label className="kvdb-check" title="默认只读事务：写语句会被数据库拒绝">
           <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
           只读执行
         </label>
@@ -178,6 +208,7 @@ export default function SqlTab({
           }}
           disabled={busy}
         >
+          <Icon name="eraser" size={13} />
           清空
         </button>
         <span className="kvdb-spacer" />
@@ -211,6 +242,7 @@ export default function SqlTab({
             </span>
           ))}
           <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => void clearHistory()}>
+            <Icon name="eraser" size={12} />
             清空历史
           </button>
         </div>
@@ -243,9 +275,11 @@ export default function SqlTab({
                 {!statement.error && statement.kind === 'rows' ? (
                   <>
                     <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => exportStatement(statement, 'csv')}>
+                      <Icon name="download" size={12} />
                       CSV
                     </button>
                     <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => exportStatement(statement, 'json')}>
+                      <Icon name="download" size={12} />
                       JSON
                     </button>
                   </>

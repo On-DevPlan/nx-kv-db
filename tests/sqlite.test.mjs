@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sqliteAdapter } from '../src/server/adapters/sqlite.ts';
 
+/** 适配器契约里的目标：sqlite = 文件路径。 */
+const sqliteTarget = (path) => ({ kind: 'sqlite', path });
+
 const dir = mkdtempSync(join(tmpdir(), 'nxkv-db-'));
 const dbPath = join(dir, 'app.db');
 const notSqlitePath = join(dir, 'not-sqlite.db');
@@ -49,28 +52,28 @@ after(() => {
 
 describe('安全校验', () => {
   test('拒绝相对路径', () => {
-    assert.throws(() => sqliteAdapter.open({ path: 'relative.db' }), /绝对路径/);
+    assert.throws(() => sqliteAdapter.open({ target: sqliteTarget('relative.db') }), /绝对路径/);
   });
 
   test('拒绝非 SQLite 文件头', () => {
-    assert.throws(() => sqliteAdapter.open({ path: notSqlitePath }), /不是有效的 SQLite/);
+    assert.throws(() => sqliteAdapter.open({ target: sqliteTarget(notSqlitePath) }), /不是有效的 SQLite/);
   });
 
   test('拒绝不存在的文件', () => {
-    assert.throws(() => sqliteAdapter.open({ path: missingPath }), /不存在/);
+    assert.throws(() => sqliteAdapter.open({ target: sqliteTarget(missingPath) }), /不存在/);
   });
 
   test('拒绝目录', () => {
-    assert.throws(() => sqliteAdapter.open({ path: dir }), /不是文件/);
+    assert.throws(() => sqliteAdapter.open({ target: sqliteTarget(dir) }), /不是文件/);
   });
 });
 
 describe('概览', () => {
-  const info = sqliteAdapter.open({ path: dbPath });
+  const info = sqliteAdapter.open({ target: sqliteTarget(dbPath) });
 
   test('表 / 视图 / user_version', () => {
     assert.equal(info.userVersion, 7);
-    assert.equal(info.path, dbPath);
+    assert.equal(info.target, dbPath);
     assert.ok(info.size > 0);
     const tableNames = info.tables.map((table) => table.name);
     assert.ok(tableNames.includes('users'));
@@ -108,7 +111,7 @@ describe('概览', () => {
 
 describe('分页读取', () => {
   test('limit / offset 与总数', () => {
-    const first = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 2, offset: 0 });
+    const first = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 2, offset: 0 });
     assert.equal(first.count, 3);
     assert.equal(first.rows.length, 2);
     assert.equal(first.limit, 2);
@@ -116,19 +119,19 @@ describe('分页读取', () => {
     assert.equal(first.editable, true);
     assert.equal(first.type, 'table');
 
-    const second = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 2, offset: 2 });
+    const second = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 2, offset: 2 });
     assert.equal(second.rows.length, 1);
     assert.equal(second.rows[0].id, 3);
   });
 
   test('普通表行里带 __rowid__', () => {
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 10, offset: 0 });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 10, offset: 0 });
     assert.equal(page.rows[0].__rowid__, 1);
     assert.equal(page.rows[0].name, 'Alice');
   });
 
   test('视图不带 __rowid__ 且不可编辑', () => {
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'user_view', limit: 10, offset: 0 });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'user_view', limit: 10, offset: 0 });
     assert.equal(page.type, 'view');
     assert.equal(page.rowid, false);
     assert.equal(page.editable, false);
@@ -136,14 +139,14 @@ describe('分页读取', () => {
   });
 
   test('缺表名 / 未知对象报错', () => {
-    assert.throws(() => sqliteAdapter.rows({ path: dbPath, table: '' }), /缺少表名/);
-    assert.throws(() => sqliteAdapter.rows({ path: dbPath, table: 'nope' }), /没有表/);
+    assert.throws(() => sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: '' }), /缺少表名/);
+    assert.throws(() => sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'nope' }), /没有表/);
   });
 });
 
 describe('结构', () => {
   test('DDL / 列 / 索引 / 外键', () => {
-    const structure = sqliteAdapter.structure({ path: dbPath, table: 'posts' });
+    const structure = sqliteAdapter.structure({ target: sqliteTarget(dbPath), table: 'posts' });
     assert.match(structure.sql, /CREATE TABLE posts/);
     assert.equal(structure.type, 'table');
     assert.equal(structure.columns.length, 3);
@@ -161,7 +164,7 @@ describe('结构', () => {
   });
 
   test('视图结构没有索引 / 外键', () => {
-    const structure = sqliteAdapter.structure({ path: dbPath, table: 'user_view' });
+    const structure = sqliteAdapter.structure({ target: sqliteTarget(dbPath), table: 'user_view' });
     assert.equal(structure.type, 'view');
     assert.match(structure.sql, /CREATE VIEW user_view/);
     assert.deepEqual(structure.indexes, []);
@@ -172,14 +175,14 @@ describe('结构', () => {
 describe('行级 CRUD', () => {
   test('插入一行', () => {
     const result = sqliteAdapter.rowInsert({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       table: 'users',
       values: { id: 4, name: 'Dave', email: 'dave@example.com', age: 52 },
     });
     assert.equal(result.changed, 1);
     assert.equal(result.rowid, 4);
 
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 10, offset: 0 });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 10, offset: 0 });
     assert.equal(page.count, 4);
     const dave = page.rows.find((row) => row.id === 4);
     assert.equal(dave.name, 'Dave');
@@ -187,62 +190,62 @@ describe('行级 CRUD', () => {
 
   test('更新时主键列与未知列被忽略', () => {
     const result = sqliteAdapter.rowUpdate({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       table: 'users',
       rowid: 4,
       changes: { id: 99, name: 'David', bogus: 'ignored' },
     });
     assert.equal(result.changed, 1);
 
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 10, offset: 0 });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 10, offset: 0 });
     const row = page.rows.find((item) => item.__rowid__ === 4);
     assert.equal(row.id, 4);
     assert.equal(row.name, 'David');
   });
 
   test('插入时未知列被忽略；只给未知列则报错', () => {
-    sqliteAdapter.rowInsert({ path: dbPath, table: 'users', values: { name: 'Eve', bogus: 1 } });
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 10, offset: 0 });
+    sqliteAdapter.rowInsert({ target: sqliteTarget(dbPath), table: 'users', values: { name: 'Eve', bogus: 1 } });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 10, offset: 0 });
     assert.ok(page.rows.some((row) => row.name === 'Eve'));
 
     assert.throws(
-      () => sqliteAdapter.rowInsert({ path: dbPath, table: 'users', values: { bogus: 1 } }),
+      () => sqliteAdapter.rowInsert({ target: sqliteTarget(dbPath), table: 'users', values: { bogus: 1 } }),
       /至少填一列/,
     );
   });
 
   test('删除一行', () => {
-    const result = sqliteAdapter.rowDelete({ path: dbPath, table: 'users', rowid: 4 });
+    const result = sqliteAdapter.rowDelete({ target: sqliteTarget(dbPath), table: 'users', rowid: 4 });
     assert.equal(result.changed, 1);
-    const page = sqliteAdapter.rows({ path: dbPath, table: 'users', limit: 10, offset: 0 });
+    const page = sqliteAdapter.rows({ target: sqliteTarget(dbPath), table: 'users', limit: 10, offset: 0 });
     assert.equal(page.rows.some((row) => row.__rowid__ === 4), false);
   });
 
   test('视图写操作被拒绝', () => {
     assert.throws(
-      () => sqliteAdapter.rowUpdate({ path: dbPath, table: 'user_view', rowid: 1, changes: { name: 'x' } }),
+      () => sqliteAdapter.rowUpdate({ target: sqliteTarget(dbPath), table: 'user_view', rowid: 1, changes: { name: 'x' } }),
       /视图是只读的/,
     );
     assert.throws(
-      () => sqliteAdapter.rowInsert({ path: dbPath, table: 'user_view', values: { name: 'x' } }),
+      () => sqliteAdapter.rowInsert({ target: sqliteTarget(dbPath), table: 'user_view', values: { name: 'x' } }),
       /视图是只读的/,
     );
     assert.throws(
-      () => sqliteAdapter.rowDelete({ path: dbPath, table: 'user_view', rowid: 1 }),
+      () => sqliteAdapter.rowDelete({ target: sqliteTarget(dbPath), table: 'user_view', rowid: 1 }),
       /视图是只读的/,
     );
   });
 
   test('WITHOUT ROWID 表写操作被拒绝', () => {
     assert.throws(
-      () => sqliteAdapter.rowInsert({ path: dbPath, table: 'wr', values: { id: 1, x: 'a' } }),
+      () => sqliteAdapter.rowInsert({ target: sqliteTarget(dbPath), table: 'wr', values: { id: 1, x: 'a' } }),
       /没有 rowid/,
     );
   });
 
   test('缺少有效 rowid 报错', () => {
     assert.throws(
-      () => sqliteAdapter.rowUpdate({ path: dbPath, table: 'users', rowid: Number.NaN, changes: { name: 'x' } }),
+      () => sqliteAdapter.rowUpdate({ target: sqliteTarget(dbPath), table: 'users', rowid: Number.NaN, changes: { name: 'x' } }),
       /有效的 rowid/,
     );
   });
@@ -251,7 +254,7 @@ describe('行级 CRUD', () => {
 describe('SQL 查询', () => {
   test('多语句 / 多结果集', () => {
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql: 'SELECT 1 AS a; SELECT name FROM users ORDER BY id;',
       readOnly: true,
     });
@@ -259,28 +262,28 @@ describe('SQL 查询', () => {
     assert.equal(result.statements.length, 2);
     assert.equal(result.statements[0].kind, 'rows');
     assert.deepEqual(result.statements[0].rows, [{ a: 1 }]);
-    const expected = sqliteAdapter.open({ path: dbPath }).tables.find((table) => table.name === 'users').count;
+    const expected = sqliteAdapter.open({ target: sqliteTarget(dbPath) }).tables.find((table) => table.name === 'users').count;
     assert.equal(result.statements[1].rows.length, expected);
     assert.ok(result.elapsedMs >= 0);
   });
 
   test('只读模式拒绝写语句且不影响数据', () => {
-    const before = sqliteAdapter.open({ path: dbPath }).tables.find((table) => table.name === 'users').count;
+    const before = sqliteAdapter.open({ target: sqliteTarget(dbPath) }).tables.find((table) => table.name === 'users').count;
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql: "INSERT INTO users (name) VALUES ('Mallory');",
       readOnly: true,
     });
     assert.equal(result.statements.length, 1);
     assert.ok(result.statements[0].error.length > 0);
     assert.equal(result.statements[0].changes, 0);
-    const afterCount = sqliteAdapter.open({ path: dbPath }).tables.find((table) => table.name === 'users').count;
+    const afterCount = sqliteAdapter.open({ target: sqliteTarget(dbPath) }).tables.find((table) => table.name === 'users').count;
     assert.equal(afterCount, before);
   });
 
   test('写模式可 INSERT / UPDATE', () => {
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql:
         "INSERT INTO users (name, age) VALUES ('Frank', 20);" +
         " UPDATE users SET age = 21 WHERE name = 'Frank';" +
@@ -300,7 +303,7 @@ describe('SQL 查询', () => {
 
   test('结果截断', () => {
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql: 'SELECT * FROM users LIMIT 50;',
       limit: 2,
       readOnly: true,
@@ -311,7 +314,7 @@ describe('SQL 查询', () => {
 
   test('错误语句返回 error 并停止后续语句', () => {
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql: 'SELECT * FROM missing_table; SELECT 1 AS a;',
       readOnly: true,
     });
@@ -320,12 +323,12 @@ describe('SQL 查询', () => {
   });
 
   test('空 SQL 报错', () => {
-    assert.throws(() => sqliteAdapter.query({ path: dbPath, sql: '   ' }), /SQL 为空/);
+    assert.throws(() => sqliteAdapter.query({ target: sqliteTarget(dbPath), sql: '   ' }), /SQL 为空/);
   });
 
   test('注释与字符串里的分号不被拆断', () => {
     const result = sqliteAdapter.query({
-      path: dbPath,
+      target: sqliteTarget(dbPath),
       sql: "SELECT 'a;b' AS v; -- note; still one statement\nSELECT 2 AS w;",
       readOnly: true,
     });

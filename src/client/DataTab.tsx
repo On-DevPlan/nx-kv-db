@@ -1,17 +1,25 @@
 // 数据 tab：服务端分页 200/页 + AG Grid 行内编辑 + dirty 累计 + 新增 / 删除 / 保存。
+//
+// 行身份（__rowid__）原样透传给服务端：sqlite 是 rowid 数字，postgres 是主键值的 JSON。
+// 客户端不解释它，只当不透明串用 —— 免得两边对「行是什么」的理解跑偏。
+//
+// 删除不反复确认：删完给「撤回」（保留被删的行快照，重插回去）。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CellValueChangedEvent, ColDef, GridApi } from 'ag-grid-community';
 import type { PluginClientApi } from 'nx-kv/plugin-sdk/client';
+import { Icon } from './icons/index.js';
 import { DbGrid } from './Grid.js';
-import type { RowChange, TableInfo, TablePage } from './types.js';
-import { errText } from './utils.js';
+import type { DbTargetRef, RowChange, TableInfo, TablePage } from './types.js';
+import { errText, targetParams } from './utils.js';
 
 const PAGE_SIZE = 200;
 
 interface DataTabProps {
   api: PluginClientApi;
-  dbPath: string;
+  target: DbTargetRef;
   table: TableInfo;
+  /** 行被增删改之后通知外层刷新概览（左侧表行数与 tabs 右侧计数）。 */
+  onMutated?: () => void;
 }
 
 interface NewRow {
@@ -19,15 +27,23 @@ interface NewRow {
   values: Record<string, unknown>;
 }
 
-export default function DataTab({ api, dbPath, table }: DataTabProps) {
+/** 被删掉的行（留着撤回用）。 */
+interface DeletedRow {
+  values: Record<string, unknown>;
+}
+
+export default function DataTab({ api, target, table, onMutated }: DataTabProps) {
   const [page, setPage] = useState<TablePage | null>(null);
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState<Record<string, Record<string, unknown>>>({});
   const [newRows, setNewRows] = useState<NewRow[]>([]);
+  const [deleted, setDeleted] = useState<DeletedRow[]>([]);
   const gridApiRef = useRef<GridApi<Record<string, unknown>> | null>(null);
   const tempSeq = useRef(0);
+
+  const params = useMemo(() => targetParams(target), [target]);
 
   const load = useCallback(
     async (nextOffset: number) => {
@@ -35,7 +51,7 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
       setError('');
       try {
         const res = await api.rpc<TablePage>('rows', {
-          path: dbPath,
+          ...params,
           table: table.name,
           limit: PAGE_SIZE,
           offset: nextOffset,
@@ -44,13 +60,14 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
         setOffset(nextOffset);
         setDirty({});
         setNewRows([]);
+        // 已删行的快照留着等「撤回」—— 刷新列表不该把撤回的机会一起刷掉。
       } catch (e) {
         setError(errText(e));
       } finally {
         setBusy(false);
       }
     },
-    [api, dbPath, table.name],
+    [api, params, table.name],
   );
 
   useEffect(() => {
@@ -64,7 +81,9 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
     : page.type === 'view'
       ? '视图是只读的'
       : !page.rowid
-        ? '该表没有 rowid（WITHOUT ROWID），不支持行编辑'
+        ? target.kind === 'postgres'
+          ? '这张表没有主键，不支持行编辑'
+          : '该表没有 rowid（WITHOUT ROWID），不支持行编辑'
         : !page.editable
           ? '当前对象不可编辑'
           : '';
@@ -134,21 +153,22 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
           values[key] = value;
         }
         if (!Object.keys(values).length) continue;
-        const res = await api.rpc<RowChange>('rowInsert', { path: dbPath, table: table.name, values });
+        const res = await api.rpc<RowChange>('rowInsert', { ...params, table: table.name, values });
         changed += res.changed;
       }
       for (const [rowid, changes] of Object.entries(dirty)) {
         if (!Object.keys(changes).length) continue;
         const res = await api.rpc<RowChange>('rowUpdate', {
-          path: dbPath,
+          ...params,
           table: table.name,
-          rowid: Number(rowid),
+          rowid,
           changes,
         });
         changed += res.changed;
       }
       api.toast(`已保存 ${changed} 行改动`);
       await load(offset);
+      if (changed) onMutated?.();
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -162,12 +182,15 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
     setNewRows((prev) => [...prev, { id, values: {} }]);
   };
 
+  /** 撤销未保存的改动（顺带放弃撤回机会：用户选择往前走）。 */
   const undo = () => {
     setDirty({});
     setNewRows([]);
+    setDeleted([]);
     void load(offset);
   };
 
+  /** 删掉选中的行；不弹确认框，删完给「撤回」。 */
   const removeSelected = async () => {
     const selected = (gridApiRef.current?.getSelectedRows() ?? []) as Record<string, unknown>[];
     if (!selected.length) {
@@ -176,23 +199,59 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
     }
     const existing = selected.filter((row) => !row.__new__);
     const tempIds = new Set(selected.filter((row) => row.__new__).map((row) => String(row.__rowid__)));
-    if (!window.confirm(`删除 ${selected.length} 行？此操作不可撤销。`)) return;
 
     setBusy(true);
     setError('');
     try {
       let changed = 0;
+      const removed: DeletedRow[] = [];
       for (const row of existing) {
         const res = await api.rpc<RowChange>('rowDelete', {
-          path: dbPath,
+          ...params,
           table: table.name,
-          rowid: Number(row.__rowid__),
+          rowid: row.__rowid__,
         });
         changed += res.changed;
+        const values: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(row)) {
+          if (key === '__rowid__' || key === '__new__') continue;
+          values[key] = value;
+        }
+        removed.push({ values });
       }
       if (tempIds.size) setNewRows((prev) => prev.filter((row) => !tempIds.has(row.id)));
+      if (removed.length) setDeleted((prev) => [...prev, ...removed]);
       api.toast(changed ? `已删除 ${changed} 行` : '已移除未保存的新行');
       if (existing.length) await load(offset);
+      if (changed) onMutated?.();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 撤回删除：把刚才删掉的行重新插回去。 */
+  const restoreDeleted = async () => {
+    if (!deleted.length) return;
+    setBusy(true);
+    setError('');
+    try {
+      let changed = 0;
+      for (const item of deleted) {
+        const values: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(item.values)) {
+          if (value === undefined) continue;
+          values[key] = value;
+        }
+        if (!Object.keys(values).length) continue;
+        const res = await api.rpc<RowChange>('rowInsert', { ...params, table: table.name, values });
+        changed += res.changed;
+      }
+      setDeleted([]);
+      api.toast(`已撤回 ${changed} 行`);
+      await load(offset);
+      if (changed) onMutated?.();
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -211,25 +270,49 @@ export default function DataTab({ api, dbPath, table }: DataTabProps) {
         <span className="kvdb-badge">{table.type === 'table' ? '表' : '视图'}</span>
         <span className="kvdb-muted">{total.toLocaleString()} 行</span>
         <span className="kvdb-spacer" />
-        <button type="button" className="kvdb-btn kvdb-btn-primary" onClick={() => void save()} disabled={!editable || pending === 0 || busy}>
+        <button type="button" className="kvdb-btn" onClick={() => void save()} disabled={!editable || pending === 0 || busy}>
+          <Icon name="save" size={13} />
           保存改动{pending > 0 ? ` (${pending})` : ''}
         </button>
         <button type="button" className="kvdb-btn" onClick={undo} disabled={pending === 0 || busy}>
+          <Icon name="undo" size={13} />
           撤销
         </button>
         <button type="button" className="kvdb-btn" onClick={addRow} disabled={!editable || busy}>
+          <Icon name="plus" size={13} />
           新增行
         </button>
         <button type="button" className="kvdb-btn" onClick={() => void removeSelected()} disabled={!editable || busy}>
+          <Icon name="trash" size={13} />
           删除选中行
         </button>
         <button type="button" className="kvdb-btn" onClick={() => void load(offset)} disabled={busy}>
+          <Icon name="refresh" size={13} />
           刷新
         </button>
       </div>
 
-      {readonlyReason ? <div className="kvdb-note">只读：{readonlyReason}</div> : null}
-      {error ? <div className="kvdb-error">{error}</div> : null}
+      {/* 这三块是条件渲染：给 key，别让「撤回条」的出现/消失把网格容器重建一遍（会丢选中与焦点）。 */}
+      {readonlyReason ? (
+        <div key="readonly" className="kvdb-note">
+          只读：{readonlyReason}
+        </div>
+      ) : null}
+      {error ? (
+        <div key="error" className="kvdb-error">
+          {error}
+        </div>
+      ) : null}
+
+      {deleted.length ? (
+        <div key="undo" className="kvdb-undo-bar">
+          <span className="kvdb-muted">已删除 {deleted.length} 行</span>
+          <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => void restoreDeleted()} disabled={busy}>
+            <Icon name="undo" size={12} />
+            撤回
+          </button>
+        </div>
+      ) : null}
 
       <div className="kvdb-grid-wrap">
         {page ? (

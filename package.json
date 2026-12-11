@@ -1,6 +1,6 @@
 {
   "name": "nx-kv-db",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "nx-kv 外部数据库插件：浏览、编辑与查询本机 SQLite 数据库（数据网格 / 结构 / SQL）",
   "keywords": [
     "nx-kv",
@@ -59,7 +59,10 @@
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3",
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.1.1",
@@ -69,5 +72,8 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^8.3.0"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

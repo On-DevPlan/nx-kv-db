@@ -1,5 +1,5 @@
-// 客户端小工具：错误文案、文件大小、CSV / JSON 导出、路径缩短。
-import type { StatementResult } from './types.js';
+// 客户端小工具：错误文案、文件大小、CSV / JSON 导出、路径缩短、目标参数。
+import type { DbTargetRef, StatementResult } from './types.js';
 
 export function errText(e: unknown): string {
   return String((e as Error)?.message || e || '未知错误');
@@ -21,10 +21,35 @@ export function shortPath(path: string): string {
   return parts.slice(-2).join('/');
 }
 
+/** 文件名（不含目录）。 */
+export function baseName(path: string): string {
+  const parts = String(path || '').split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] || String(path || '');
+}
+
 /** SQL 压成一行（列表 / 标题摘要用）。 */
 export function oneLine(sql: string, max = 100): string {
   const text = String(sql || '').replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/**
+ * 当前数据源 → RPC 参数。
+ *
+ * 服务端按 kind 分派：sqlite 走路径，postgres 走连接 id（口令只在服务端）。
+ */
+export function targetParams(target: DbTargetRef): Record<string, string> {
+  if (target.kind === 'postgres') return { kind: 'postgres', connectionId: String(target.connectionId || '') };
+  return { kind: 'sqlite', path: String(target.path || '') };
+}
+
+/** 把一条记录挪到目标位置（拖拽排序）。 */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  if (from < 0 || from >= next.length) return next;
+  const [item] = next.splice(from, 1);
+  next.splice(Math.max(0, Math.min(to, next.length)), 0, item!);
+  return next;
 }
 
 function csvCell(value: unknown): string {
@@ -37,7 +62,7 @@ function csvCell(value: unknown): string {
 export function toCsv(statement: StatementResult): string {
   const header = statement.columns.map(csvCell).join(',');
   const lines = statement.rows.map((row) => statement.columns.map((col) => csvCell(row[col])).join(','));
-  return `\uFEFF${[header, ...lines].join('\r\n')}`;
+  return `﻿${[header, ...lines].join('\r\n')}`;
 }
 
 /** 触发浏览器下载一段文本。 */
