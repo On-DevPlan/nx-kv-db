@@ -14,7 +14,47 @@ nx-kv 的外部数据库插件：在面板里浏览、编辑和查询本机 SQLi
 - **SQL**：多行编辑器，支持多语句与多结果集；默认只读执行，可显式切换到写模式；显示每条语句的影响行数 / rowid / 错误 / 耗时；结果可导出 CSV / JSON。
 - **最近记录**：最近打开的数据源与最近执行的 SQL 文本保存在插件自有存储里，入口页按它排序。
 - **PostgreSQL 连接**：在「连接设置」页登记（主机 / 端口 / 用户 / 口令 / 数据库 / schema / SSL），可测试连通性、可拖拽排序；删除是软删（进回收箱，可撤回）。口令只留在插件自己的库里，不回传到界面。
+- **连接串直接粘**：连接设置页可以粘一整条连接串（`pgsql:…` 或 `postgres://…`），点「解析」自动填好主机 / 端口 / 用户 / 库名 / schema / SSL / 时区等；连接串里的口令留在服务端，界面只见过脱敏形态。
+- **schema 不会静默出错**：填的 schema 在服务器上不存在时直接报错，并把服务器上真实存在的 schema 名字一并列出来；连接设置页有「读取」按钮直接拉服务器上的 schema 清单。
 - **全屏**：插件在宿主注册 `fullscreen: true` 的页面，由宿主提供全屏按钮（Esc 退出）。
+
+## PostgreSQL 连接串
+
+连接设置页的「连接串」支持两种形式（go-ah / GoFrame 的惯用写法与标准 URL 写法）：
+
+```text
+pgsql:用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai
+postgres://用户:口令@主机:端口/库名?sslmode=disable&timezone=Asia/Shanghai
+```
+
+认识的参数：
+
+| 参数 | 作用 |
+| --- | --- |
+| `sslmode` | `disable` / `allow` / `prefer` → 不开 SSL；`require` / `verify-ca` / `verify-full` → 开 SSL（不校验证书，与本插件既有口径一致）。`prefer` 按「不开」处理：node-postgres 的 SSL 协商不会在服务端不支持时回退，把 `prefer` 当 `require` 会让没开 SSL 的库直接连不上。 |
+| `search_path` | 第一段作为本连接的 schema（决定列哪些表 / 视图）。 |
+| `timezone` | 会话时区，通过 libpq `options` 传给服务端（`SHOW timezone` 能看到）。 |
+| `connect_timeout` | 连接超时（秒）。 |
+| `application_name` | 会话名，在 `pg_stat_activity` 里能看到。 |
+
+不认识的参数不会被静默吞掉：解析时会列出来告诉你「这条参数本插件不认」。连接串原文（含口令）存在插件自己的库里，界面只看得到脱敏形态。
+
+**连接串在场时它是连接参数的唯一真相**：主机 / 端口 / 用户 / 库名 / SSL / 时区都以它为准，下面的字段变成只读预览。schema 例外 —— 它是插件自己的概念（列哪些表），始终可以单独改。改连接参数请改连接串，或清空连接串改用逐字段填写。
+
+![连接设置页：连接串与脱敏显示](docs/screenshots/postgres-connections.png)
+
+## schema 填错是最常见的一种「看不到表」
+
+表 / 视图列表只列**连接配置的 schema** 下的关系（一个连接一个 schema）。把库名当成 schema 填进去（比如库叫 `postgres`、schema 也写 `postgres`），目录查询会返回空集 —— 界面上只显示「0 表 · 0 视图」，看不出是哪里错了。
+
+现在这种情况会直接报错，并列出服务器上真实存在的 schema：
+
+![schema 填错时的报错](docs/screenshots/postgres-schema-wrong.png)
+
+连接设置页的 schema 输入框旁边有「读取」按钮：拉一次服务器上的 schema 清单（含每个 schema 的表 / 视图数量）填进候选列表，填错之前就能看见。
+
+![正常工作台：列出连接里的表](docs/screenshots/postgres-tables.png)
+
 
 ## 安装
 
@@ -96,7 +136,8 @@ React / ReactDOM / jsx-runtime 由宿主通过全局 `NxkvReact` / `NxkvReactDOM
 - **只读开关**：SQL 页默认使用只读事务（SQLite 用只读连接，PostgreSQL 用 `BEGIN READ ONLY` 并拒绝事务控制语句），写语句会被数据库拒绝；切换到写模式才会执行写入（写模式成功才 COMMIT，任一句出错则整批回滚）。
 - **行编辑边界**：SQLite 只有普通 rowid 表、PostgreSQL 只有带主键的表允许行编辑；视图、`WITHOUT ROWID` 表、无主键表只读。更新时主键列与未知列会被忽略，不会拼进 SQL。
 - **行身份**：SQLite 用 rowid，PostgreSQL 用主键值的 JSON（`ctid` 在 UPDATE 后会变，不能当身份）。客户端不解释行身份，原样透传给服务端。时间戳 / bytea 主键也按原始值参与身份（时间戳按文本取回，保留微秒）。
-- **PostgreSQL 口令**：口令存在插件自己的 SQLite（`kvdb_connections`）里，明文；也可以填环境变量名（如 `PGPASSWORD`）改从环境变量取，避免落盘。这是本机可信工具的取舍——要更强保证请用环境变量那一项。连接默认 `ssl` 关闭；开了 SSL 也不校验服务端证书（本机 / 内网工具取舍）。
+- **PostgreSQL 口令**：口令存在插件自己的 SQLite（`kvdb_connections`）里，明文；也可以填环境变量名（如 `PGPASSWORD`）改从环境变量取，避免落盘。连接串（`link` 列）同样明文存着它里面的口令。这是本机可信工具的取舍——要更强保证请用环境变量那一项。连接默认 `ssl` 关闭；开了 SSL 也不校验服务端证书（本机 / 内网工具取舍）。
+- **口令不回传界面**：连接登记与连接串解析的返回值里都没有口令（只有 `hasPassword` 这种「有没有」的标志）；连接串回给界面的形态是脱敏的（口令换成 `***`）。
 - **标识符转义**：表 / 视图名先查 `sqlite_master` 白名单，再用双引号转义；SQL 页是用户主动输入，属于本机可信操作，请自行确认后再执行写语句。
 - **插件自有存储**：只记录最近文件路径与最近 SQL 文本，不复制用户数据库内容。
 - **DB 适配器扩展**：服务端通过 `DbAdapter`（`kind` / `label` + open / rows / structure / CRUD / query）抽象驱动，已内置 `sqlite` 与 `postgres`；未来可新增 MySQL / Redis 适配器文件并在 `src/server/adapters/index.ts` 登记。适配器方法允许同步或异步返回（SQLite 同步、PostgreSQL 异步）。

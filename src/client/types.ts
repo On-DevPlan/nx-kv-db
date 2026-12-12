@@ -38,6 +38,8 @@ export interface TableInfo {
 export interface DbOverview {
   target: string;
   kind: DbKind;
+  /** postgres = 这次看的 schema。 */
+  schema?: string;
   size: number;
   userVersion: number;
   tables: TableInfo[];
@@ -122,6 +124,16 @@ export interface PgConnection {
   /** 口令来源：内联 / 环境变量 / 没有。 */
   passwordKind: 'inline' | 'env' | 'none';
   passwordEnv: string;
+  /** 连接串（口令已脱敏）；没登记连接串时为空串。 */
+  linkMasked: string;
+  /** 有没有登记连接串。 */
+  linkKind: 'none' | 'link';
+  /** 会话时区（连接串 timezone 参数）。 */
+  timezone: string;
+  /** 连接超时（毫秒）；0 = 用驱动默认。 */
+  connectTimeoutMs: number;
+  /** 会话名（连接串 application_name 参数）。 */
+  applicationName: string;
   deleted: boolean;
   sortOrder: number;
   createdAt: number;
@@ -132,6 +144,8 @@ export interface PgConnection {
 export interface PgConnectionForm {
   id?: string;
   name: string;
+  /** 连接串原文（pgsql:… / postgres://…）；服务端存原文，界面只看得见脱敏形态。 */
+  link: string;
   host: string;
   port: number;
   user: string;
@@ -140,4 +154,12 @@ export interface PgConnectionForm {
   database: string;
   schema: string;
   ssl: boolean;
+  /** 会话时区（连接串 timezone 参数）。 */
+  timezone: string;
+  /** 连接超时（毫秒）；0 = 用驱动默认。 */
+  connectTimeoutMs: number;
+  /** 会话名（连接串 application_name 参数）。 */
+  applicationName: string;
+  /** schema 是不是用户自己改过的（没改过就听连接串的 search_path）。 */
+  schemaTouched: boolean;
 }

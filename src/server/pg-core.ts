@@ -45,9 +45,38 @@ export function pgLabel(cfg: PgConnectionConfig): string {
   return `postgres://${cfg.user}@${cfg.host}:${cfg.port}/${cfg.database}`;
 }
 
-/** 连接池的键：口令也进去，改了口令必须换池，否则旧池还拿旧凭据连。 */
+/**
+ * 连接池的键：口令也进去，改了口令必须换池，否则旧池还拿旧凭据连。
+ *
+ * schema **不在**键里：它只决定「列哪些表」（目录查询按它过滤），跟连接本身
+ * 无关。不放进来就不会为同一个库的不同 schema 各开一个池，白白多占服务端连接数。
+ */
 function poolKey(cfg: PgConnectionConfig): string {
-  return `${cfg.host}:${cfg.port}/${cfg.database}#${cfg.user}#${cfg.schema}#${cfg.ssl ? 1 : 0}#${hash(cfg.password)}`;
+  return [
+    `${cfg.host}:${cfg.port}/${cfg.database}`,
+    `#${cfg.user}`,
+    `#${cfg.ssl ? 1 : 0}`,
+    `#${cfg.timezone || ''}`,
+    `#${cfg.connectTimeoutMs || 0}`,
+    `#${cfg.applicationName || ''}`,
+    `#${hash(cfg.password)}`,
+  ].join('');
+}
+
+/**
+ * 会话级启动参数（options）。
+ *
+ * 连接串里的 timezone 只能靠这个传：node-postgres 没有 timezone 配置项，
+ * 得用 libpq 的 options 把它交给服务端。
+ */
+function optionsOf(cfg: PgConnectionConfig): string | undefined {
+  const zone = String(cfg.timezone || '').trim();
+  if (!zone) return undefined;
+  // 白名单再过一遍：options 是拼进启动包的字符串，不能带引号或分号。
+  if (!/^[A-Za-z0-9_+/-]+(:[A-Za-z0-9_+/-]+)?$/.test(zone)) {
+    throw new Error(`时区写法不支持：${zone}`);
+  }
+  return `-c timezone=${zone}`;
 }
 
 /** 连接池按 DSN 缓存：每次请求新建连接会把服务端连接数打满。 */
@@ -62,9 +91,11 @@ function poolOf(cfg: PgConnectionConfig): Pool {
       password: cfg.password,
       database: cfg.database,
       ssl: cfg.ssl ? { rejectUnauthorized: false } : false,
+      application_name: cfg.applicationName || undefined,
+      options: optionsOf(cfg),
       max: 5,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 8_000,
+      connectionTimeoutMillis: Number(cfg.connectTimeoutMs) || 8_000,
     });
     // 空闲连接被服务端掐断时池会自己丢弃；不冒泡成未处理异常。
     pool.on('error', () => {});

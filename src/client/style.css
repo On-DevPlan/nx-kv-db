@@ -274,6 +274,14 @@ body.kvdb-dragging { cursor: col-resize; user-select: none; }
 }
 .kvdb-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--mid, #8a8578); }
 .kvdb-field > span { font-size: 10.5px; }
+/* 连接串占整行：它比其它字段长得多，挤在半栏里没法读。 */
+.kvdb-field-wide { grid-column: 1 / -1; }
+/* 输入框 + 按钮并排（解析 / 读取）。 */
+.kvdb-field-row { display: flex; align-items: center; gap: 6px; }
+.kvdb-field-row > input { flex: 1 1 auto; min-width: 0; }
+.kvdb-field-row > button { flex: none; }
+.kvdb-form-hint { grid-column: 1 / -1; margin: 0; font-size: 11px; line-height: 1.5; }
+.kvdb-field input:disabled { opacity: 0.55; cursor: not-allowed; }
 .kvdb-check { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2, #4b515a); cursor: pointer; }
 .kvdb-check input { margin: 0; accent-color: var(--mid, #8a8578); }
 

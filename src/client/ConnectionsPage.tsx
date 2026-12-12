@@ -3,14 +3,43 @@
 // 高频动作（打开库、浏览数据）在入口页与工作台页，这里只放「不想天天点的」的事。
 // 列表口径：筛选框 → 连接列表 → **末位是「添加」**；行首有拖拽手柄（可排序）。
 // 删除不反复确认：软删进回收箱，顶部给「撤回」。
+//
+// 两种填法：逐字段填，或直接粘一条连接串（pgsql:… / postgres://…）。
+// 连接串在场时它是连接参数的唯一真相，下面的字段变成只读预览；schema 例外 ——
+// 它是插件自己的概念（列哪些表），始终可以单独改。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PluginClientApi } from 'nx-kv/plugin-sdk/client';
 import { Icon } from './icons/index.js';
 import type { PgConnection, PgConnectionForm } from './types.js';
 import { errText, moveItem } from './utils.js';
 
+/** 服务端解析连接串的结果（不含口令）。 */
+interface ParsedLink {
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  schema: string;
+  ssl: boolean;
+  timezone: string;
+  connectTimeoutMs: number;
+  applicationName: string;
+  hasPassword: boolean;
+  unknown: string[];
+  masked: string;
+}
+
+/** 服务器上的一个 schema。 */
+interface SchemaInfo {
+  name: string;
+  tables: number;
+  views: number;
+  system: boolean;
+}
+
 const EMPTY_FORM: PgConnectionForm = {
   name: '',
+  link: '',
   host: '127.0.0.1',
   port: 5432,
   user: 'postgres',
@@ -19,6 +48,10 @@ const EMPTY_FORM: PgConnectionForm = {
   database: '',
   schema: 'public',
   ssl: false,
+  timezone: '',
+  connectTimeoutMs: 0,
+  applicationName: '',
+  schemaTouched: false,
 };
 
 export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
@@ -26,6 +59,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
   const [trash, setTrash] = useState<PgConnection[]>([]);
   const [filter, setFilter] = useState('');
   const [form, setForm] = useState<PgConnectionForm | null>(null);
+  const [schemas, setSchemas] = useState<SchemaInfo[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -67,38 +101,131 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
 
   const patch = (next: Partial<PgConnectionForm>) => setForm((prev) => (prev ? { ...prev, ...next } : prev));
 
+  /** 有连接串时，连接参数以连接串为准，下面的字段只作预览。 */
+  const linkActive = !!form?.link.trim();
+
+  /** 解析连接串：把主机 / 端口 / 用户 / 库名 / SSL / 时区等填进表单。 */
+  const parseLink = async () => {
+    if (!form) return;
+    const link = form.link.trim();
+    if (!link) {
+      setError('先粘一条连接串');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const parsed = await api.rpc<ParsedLink>('connectionsParseLink', { link });
+      setForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              host: parsed.host,
+              port: parsed.port,
+              user: parsed.user,
+              database: parsed.database,
+              ssl: parsed.ssl,
+              timezone: parsed.timezone,
+              connectTimeoutMs: parsed.connectTimeoutMs,
+              applicationName: parsed.applicationName,
+              schema: parsed.schema,
+              schemaTouched: true,
+            }
+          : prev,
+      );
+      const unknown = parsed.unknown?.length ? `；不认识的参数：${parsed.unknown.join('、')}` : '';
+      setNotice(
+        `连接串已解析：${parsed.host}:${parsed.port} · 用户 ${parsed.user} · 库 ${parsed.database} · schema ${parsed.schema}` +
+          `${parsed.hasPassword ? ' · 含口令' : ' · 无口令'}${unknown}`,
+      );
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 读服务器上的 schema 清单：schema 填错是「连上了却一张表都没有」的头号原因。 */
+  const loadSchemas = async () => {
+    if (!form) return;
+    setBusy(true);
+    setError('');
+    try {
+      const list = await api.rpc<SchemaInfo[]>('connectionsSchemas', {
+        id: form.id,
+        link: form.link.trim(),
+        host: form.host,
+        port: form.port,
+        user: form.user,
+        password: form.password,
+        passwordEnv: form.passwordEnv,
+        database: form.database,
+        schema: form.schema,
+        ssl: form.ssl,
+        timezone: form.timezone,
+        connectTimeout: form.connectTimeoutMs,
+      });
+      const items = Array.isArray(list) ? list : [];
+      setSchemas(items);
+      const usable = items.filter((item) => !item.system);
+      setNotice(
+        usable.length
+          ? `服务器上的 schema：${usable.map((item) => `${item.name}（${item.tables} 表）`).join('、')}`
+          : '服务器上还没有用户 schema',
+      );
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveForm = async () => {
     if (!form) return;
     setBusy(true);
     setError('');
     try {
-      if (form.id) {
-        await api.rpc('connectionsUpdate', {
-          id: form.id,
-          name: form.name,
-          host: form.host,
-          port: form.port,
-          user: form.user,
-          // 口令留空 = 不改：空串不发，服务端只在收到 undefined 时保留原值。
-          ...(form.password ? { password: form.password } : {}),
-          passwordEnv: form.passwordEnv,
-          database: form.database,
-          schema: form.schema,
-          ssl: form.ssl,
-        });
+      const link = form.link.trim();
+      let fields: PgConnectionForm = { ...form };
+      if (link) {
+        // 有连接串就先解析一次：解析失败要在保存前说清楚，而不是存进去之后连不上。
+        const parsed = await api.rpc<ParsedLink>('connectionsParseLink', { link });
+        fields = {
+          ...fields,
+          host: parsed.host,
+          port: parsed.port,
+          user: parsed.user,
+          database: parsed.database,
+          ssl: parsed.ssl,
+          timezone: parsed.timezone,
+          connectTimeoutMs: parsed.connectTimeoutMs,
+          applicationName: parsed.applicationName,
+          schema: fields.schemaTouched ? fields.schema : parsed.schema,
+        };
+      }
+      // schema 没被用户改过时留空：让服务端按连接串的 search_path 决定。
+      const schema = link && !fields.schemaTouched ? '' : fields.schema;
+      const payload = {
+        name: fields.name,
+        link,
+        host: fields.host,
+        port: fields.port,
+        user: fields.user,
+        // 口令留空 = 不改：空串不发，服务端只在收到 undefined 时保留原值。
+        ...(fields.password ? { password: fields.password } : {}),
+        passwordEnv: fields.passwordEnv,
+        database: fields.database,
+        schema,
+        ssl: fields.ssl,
+        timezone: fields.timezone,
+        connectTimeout: fields.connectTimeoutMs,
+        applicationName: fields.applicationName,
+      };
+      if (fields.id) {
+        await api.rpc('connectionsUpdate', { id: fields.id, ...payload });
         api.toast('连接已更新');
       } else {
-        await api.rpc('connectionsAdd', {
-          name: form.name,
-          host: form.host,
-          port: form.port,
-          user: form.user,
-          password: form.password,
-          passwordEnv: form.passwordEnv,
-          database: form.database,
-          schema: form.schema,
-          ssl: form.ssl,
-        });
+        await api.rpc('connectionsAdd', payload);
         api.toast('连接已登记');
       }
       setForm(null);
@@ -117,6 +244,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
     try {
       const res = await api.rpc<{ ok: boolean; message: string }>('connectionsTest', {
         id: form.id,
+        link: form.link.trim(),
         host: form.host,
         port: form.port,
         user: form.user,
@@ -125,6 +253,8 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
         database: form.database,
         schema: form.schema,
         ssl: form.ssl,
+        timezone: form.timezone,
+        connectTimeout: form.connectTimeoutMs,
       });
       setNotice(res?.ok ? `连接成功：${res.message}` : `连接失败：${res?.message || '未知错误'}`);
     } catch (e) {
@@ -205,9 +335,12 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
 
   const startEdit = (item: PgConnection) => {
     setNotice('');
+    setSchemas([]);
     setForm({
       id: item.id,
       name: item.name,
+      // 显示脱敏形态：口令原文只在服务端。
+      link: item.linkMasked || '',
       host: item.host,
       port: item.port,
       user: item.user,
@@ -216,6 +349,11 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
       database: item.database,
       schema: item.schema,
       ssl: item.ssl,
+      timezone: item.timezone,
+      connectTimeoutMs: item.connectTimeoutMs,
+      applicationName: item.applicationName,
+      // 已登记的连接：schema 按存的值来，别被连接串里的 search_path 覆盖掉。
+      schemaTouched: true,
     });
   };
 
@@ -272,7 +410,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
               e.preventDefault();
               setOverKey(item.id);
             }}
-            onDragLeave={() => setOverKey((key) => (key === item.id ? '' : key))}
+            onDragLeave={(e) => setOverKey((key) => (key === item.id ? '' : key))}
             onDrop={(e) => {
               e.preventDefault();
               void dropOn(item.id);
@@ -303,6 +441,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
                 <span className="kvdb-row-sub">
                   postgres://{item.user}@{item.host}:{item.port}/{item.database} · schema {item.schema}
                   {item.passwordKind === 'env' ? ` · 口令取自 $${item.passwordEnv}` : ''}
+                  {item.timezone ? ` · 时区 ${item.timezone}` : ''}
                 </span>
               </span>
             </button>
@@ -334,7 +473,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
       {/* 列表末位恒是「添加」——放在滚动区外，条目再多也看得见 */}
       <div className="kvdb-row kvdb-row-add kvdb-list-add">
         <span className="kvdb-grip" aria-hidden="true" />
-        <button type="button" className="kvdb-row-main" onClick={() => { setNotice(''); setForm({ ...EMPTY_FORM }); }}>
+        <button type="button" className="kvdb-row-main" onClick={() => { setNotice(''); setSchemas([]); setForm({ ...EMPTY_FORM }); }}>
           <span className="kvdb-row-icon">
             <Icon name="plus" size={15} />
           </span>
@@ -348,36 +487,79 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
       {form ? (
         <div className="kvdb-panel-block">
           <div className="kvdb-form">
+            {/* 连接串：粘一条就能填；口令留在服务端，界面只见过脱敏形态。 */}
+            <label className="kvdb-field kvdb-field-wide">
+              <span>连接串</span>
+              <div className="kvdb-field-row">
+                <input
+                  className="kvdb-input kvdb-input-sm"
+                  value={form.link}
+                  spellCheck={false}
+                  placeholder="pgsql:用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai"
+                  onChange={(e) => patch({ link: e.target.value })}
+                />
+                <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => void parseLink()} disabled={busy}>
+                  <Icon name="link" size={12} />
+                  解析
+                </button>
+              </div>
+            </label>
+            {linkActive ? (
+              <p className="kvdb-muted kvdb-form-hint">
+                填了连接串：主机 / 端口 / 用户 / 库名 / SSL 等以连接串为准，下面这些是预览（只读）。
+                要改它们，改连接串；或者清空连接串改用下面的字段。schema 可以单独改。
+              </p>
+            ) : null}
             <label className="kvdb-field">
               <span>名称</span>
               <input className="kvdb-input kvdb-input-sm" value={form.name} onChange={(e) => patch({ name: e.target.value })} placeholder="例如 生产主库" />
             </label>
             <label className="kvdb-field">
               <span>主机</span>
-              <input className="kvdb-input kvdb-input-sm" value={form.host} onChange={(e) => patch({ host: e.target.value })} />
+              <input className="kvdb-input kvdb-input-sm" value={form.host} disabled={linkActive} onChange={(e) => patch({ host: e.target.value })} />
             </label>
             <label className="kvdb-field">
               <span>端口</span>
-              <input className="kvdb-input kvdb-input-sm" type="number" value={form.port} onChange={(e) => patch({ port: Number(e.target.value) || 5432 })} />
+              <input className="kvdb-input kvdb-input-sm" type="number" value={form.port} disabled={linkActive} onChange={(e) => patch({ port: Number(e.target.value) || 5432 })} />
             </label>
             <label className="kvdb-field">
               <span>用户</span>
-              <input className="kvdb-input kvdb-input-sm" value={form.user} onChange={(e) => patch({ user: e.target.value })} />
+              <input className="kvdb-input kvdb-input-sm" value={form.user} disabled={linkActive} onChange={(e) => patch({ user: e.target.value })} />
             </label>
             <label className="kvdb-field">
               <span>数据库</span>
-              <input className="kvdb-input kvdb-input-sm" value={form.database} onChange={(e) => patch({ database: e.target.value })} />
+              <input className="kvdb-input kvdb-input-sm" value={form.database} disabled={linkActive} onChange={(e) => patch({ database: e.target.value })} />
             </label>
             <label className="kvdb-field">
               <span>schema</span>
-              <input className="kvdb-input kvdb-input-sm" value={form.schema} onChange={(e) => patch({ schema: e.target.value })} />
+              <div className="kvdb-field-row">
+                <input
+                  className="kvdb-input kvdb-input-sm"
+                  value={form.schema}
+                  list="kvdb-schema-options"
+                  placeholder="public"
+                  onChange={(e) => patch({ schema: e.target.value, schemaTouched: true })}
+                />
+                <button type="button" className="kvdb-btn kvdb-btn-sm" title="读服务器上的 schema 列表" onClick={() => void loadSchemas()} disabled={busy}>
+                  <Icon name="refresh" size={12} />
+                  读取
+                </button>
+              </div>
             </label>
+            <datalist id="kvdb-schema-options">
+              {schemas.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.tables} 表 / {item.views} 视图
+                </option>
+              ))}
+            </datalist>
             <label className="kvdb-field">
               <span>口令</span>
               <input
                 className="kvdb-input kvdb-input-sm"
                 type="password"
                 value={form.password}
+                disabled={linkActive}
                 placeholder={form.id ? '留空 = 不改' : ''}
                 onChange={(e) => patch({ password: e.target.value })}
               />
@@ -387,13 +569,45 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
               <input
                 className="kvdb-input kvdb-input-sm"
                 value={form.passwordEnv}
+                disabled={linkActive}
                 placeholder="PGPASSWORD（填了就优先用它）"
                 onChange={(e) => patch({ passwordEnv: e.target.value })}
               />
             </label>
             <label className="kvdb-check kvdb-field">
-              <input type="checkbox" checked={form.ssl} onChange={(e) => patch({ ssl: e.target.checked })} />
+              <input type="checkbox" checked={form.ssl} disabled={linkActive} onChange={(e) => patch({ ssl: e.target.checked })} />
               用 SSL
+            </label>
+            <label className="kvdb-field">
+              <span>时区</span>
+              <input
+                className="kvdb-input kvdb-input-sm"
+                value={form.timezone}
+                disabled={linkActive}
+                placeholder="Asia/Shanghai（连接串 timezone）"
+                onChange={(e) => patch({ timezone: e.target.value })}
+              />
+            </label>
+            <label className="kvdb-field">
+              <span>连接超时（毫秒）</span>
+              <input
+                className="kvdb-input kvdb-input-sm"
+                type="number"
+                value={form.connectTimeoutMs}
+                disabled={linkActive}
+                placeholder="0 = 用默认 8000"
+                onChange={(e) => patch({ connectTimeoutMs: Number(e.target.value) || 0 })}
+              />
+            </label>
+            <label className="kvdb-field">
+              <span>会话名</span>
+              <input
+                className="kvdb-input kvdb-input-sm"
+                value={form.applicationName}
+                disabled={linkActive}
+                placeholder="application_name"
+                onChange={(e) => patch({ applicationName: e.target.value })}
+              />
             </label>
           </div>
           <div className="kvdb-bar">

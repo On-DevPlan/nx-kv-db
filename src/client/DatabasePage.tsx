@@ -154,6 +154,11 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
                     <span className="kvdb-dot" />
                     {prettyBytes(overview.size)}
                   </>
+                ) : overview.schema ? (
+                  <>
+                    <span className="kvdb-dot" />
+                    schema {overview.schema}
+                  </>
                 ) : null}
               </>
             ) : null}

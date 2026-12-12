@@ -21,6 +21,52 @@ export function quoteRel(rel: Relation): string {
   return `${quoteIdent(rel.schema)}.${quoteIdent(rel.name)}`;
 }
 
+/** 一个 schema 的概要。 */
+export interface SchemaInfo {
+  name: string;
+  /** 表（relkind = r / p）。 */
+  tables: number;
+  /** 视图（relkind = v / m）。 */
+  views: number;
+  /** 系统 schema（pg_catalog / information_schema / pg_toast / 临时 schema）。 */
+  system: boolean;
+}
+
+/** 系统 schema：不是用户放表的地方，列表里只当背景。 */
+function isSystemSchema(name: string): boolean {
+  return (
+    name === 'pg_catalog' ||
+    name === 'information_schema' ||
+    name.startsWith('pg_toast') ||
+    name.startsWith('pg_temp')
+  );
+}
+
+/**
+ * 服务器上的 schema 清单（带表 / 视图数量）。
+ *
+ * 用途有两个：连接登记页给用户挑（别把库名当 schema 填进去）；
+ * 以及打开库时发现填的 schema 根本不存在 —— 直接报出「服务器上有哪些」，
+ * 而不是让用户面对「0 表 · 0 视图」猜哪里错了。
+ */
+export async function listSchemas(client: PoolClient): Promise<SchemaInfo[]> {
+  const rows = await client.query<{ name: string; tables: string; views: string }>(
+    `SELECT n.nspname AS name,
+            count(c.oid) FILTER (WHERE c.relkind IN ('r','p')) AS tables,
+            count(c.oid) FILTER (WHERE c.relkind IN ('v','m')) AS views
+       FROM pg_namespace n
+       LEFT JOIN pg_class c ON c.relnamespace = n.oid
+      GROUP BY n.nspname
+      ORDER BY n.nspname`,
+  );
+  return rows.rows.map((r) => ({
+    name: String(r.name),
+    tables: Number(r.tables) || 0,
+    views: Number(r.views) || 0,
+    system: isSystemSchema(String(r.name)),
+  }));
+}
+
 /** 关系目录（只取连接配置的 schema 下的表 / 视图）。 */
 export async function listRelations(client: PoolClient, cfg: PgConnectionConfig): Promise<Relation[]> {
   const rows = await client.query<{ schema: string; name: string; kind: string; oid: number }>(

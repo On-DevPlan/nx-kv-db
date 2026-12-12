@@ -2,7 +2,7 @@
 //
 // 连接池 / 借连接 / 值归一 在 pg-core.ts；目录查询与 DDL 重建在 pg-catalog.ts。
 // 这里只写「怎么用它们」，并保留原来的导出名——适配器层与本文件之外的引用不用改。
-import type { QueryResult } from 'pg';
+import type { PoolClient, QueryResult } from 'pg';
 import { splitSqlStatements } from './sql-split.js';
 import type {
   DbOverview,
@@ -34,9 +34,11 @@ import {
   foreignKeysOf,
   indexesOf,
   listRelations,
+  listSchemas,
   quoteRel,
   resolveRelation,
 } from './pg-catalog.js';
+import type { SchemaInfo } from './pg-catalog.js';
 
 // 适配器层 / connections 层原来直接从这里拿的东西，继续从这里转出去。
 export {
@@ -49,11 +51,13 @@ export {
   pgLabel,
   quoteIdent,
 } from './pg-core.js';
-export { listRelations, resolveRelation, columnsOf } from './pg-catalog.js';
+export { listRelations, resolveRelation, columnsOf, listSchemas } from './pg-catalog.js';
+export type { SchemaInfo } from './pg-catalog.js';
 
 /** 读一个 PostgreSQL 库的表 / 视图概览。 */
 export async function inspectPostgres(cfg: PgConnectionConfig): Promise<DbOverview> {
   return withClient(cfg, async (client) => {
+    await assertSchemaExists(client, cfg.schema);
     const rels = await listRelations(client, cfg);
     const tables: DbTableInfo[] = [];
     const views: DbTableInfo[] = [];
@@ -71,8 +75,42 @@ export async function inspectPostgres(cfg: PgConnectionConfig): Promise<DbOvervi
       }
       (rel.type === 'view' ? views : tables).push(item);
     }
-    return { target: pgLabel(cfg), kind: 'postgres', size: 0, userVersion: 0, tables, views };
+    return {
+      target: pgLabel(cfg),
+      kind: 'postgres',
+      schema: cfg.schema,
+      size: 0,
+      userVersion: 0,
+      tables,
+      views,
+    };
   });
+}
+
+/**
+ * 确认连接配置里的 schema 在服务器上真的存在。
+ *
+ * 不存在就直接抛错，并把服务器上**有的** schema 名字一并报出来。
+ * 原来这里是静默的：schema 填错（比如把库名填进 schema 框）时，
+ * 目录查询返回空集，界面上只显示「0 表 · 0 视图」—— 用户无从判断是库空
+ * 还是填错了。现在填错会当场说清「这个 schema 没有，服务器上有这些」。
+ */
+export async function assertSchemaExists(client: PoolClient, schema: string): Promise<void> {
+  const name = String(schema || '').trim();
+  if (!name) throw new Error('没有填 schema');
+  const schemas = await listSchemas(client);
+  if (schemas.some((s) => s.name === name)) return;
+  const usable = schemas.filter((s) => !s.system).map((s) => s.name);
+  throw new Error(
+    `schema「${name}」在服务器上不存在。` +
+      `服务器上的 schema：${usable.length ? usable.join('、') : '（一个都没有）'}。` +
+      '请到「连接设置」里把 schema 改成上面这些之一。',
+  );
+}
+
+/** 服务器上的 schema 清单（连接登记页用）。 */
+export async function listSchemasOf(cfg: PgConnectionConfig): Promise<SchemaInfo[]> {
+  return withClient(cfg, async (client) => listSchemas(client));
 }
 
 /** 读取一张表 / 视图的一页数据。 */
@@ -294,7 +332,15 @@ export async function testPostgresConnection(cfg: PgConnectionConfig): Promise<{
   try {
     return await withClient(cfg, async (client) => {
       const res = await client.query<{ n: number }>('SELECT 1 AS n');
-      return { ok: true, message: `连接成功（SELECT 1 → ${String(res.rows[0]?.n ?? 1)}）` };
+      const base = `连接成功（SELECT 1 → ${String(res.rows[0]?.n ?? 1)}）`;
+      // 连得上但 schema 填错，是最常见的一种「配好了却看不到表」：
+      // 连接本身没问题，所以仍算成功，但把问题说清楚。
+      try {
+        await assertSchemaExists(client, cfg.schema);
+      } catch (e) {
+        return { ok: true, message: `${base}；但 ${errMsg(e)}` };
+      }
+      return { ok: true, message: `${base}；schema「${cfg.schema}」可用` };
     });
   } catch (e) {
     return { ok: false, message: errMsg(e) };

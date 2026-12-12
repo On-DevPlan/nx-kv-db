@@ -12,6 +12,7 @@ import {
   configFromParams,
   configOf,
   connectionFingerprint,
+  ensureConnectionColumns,
   getConnectionRecord,
   listConnections,
   purgeConnection,
@@ -20,11 +21,12 @@ import {
   softDeleteConnection,
   updateConnection,
 } from './connections.js';
-import { closePool, testPostgresConnection } from './postgres.js';
+import { closePool, listSchemasOf, testPostgresConnection } from './postgres.js';
+import { maskPgLink, parsePgLink } from './pg-link.js';
 import { CREATE_TARGET_ORDER_SQL, listOrder, reorderWithin, setOrder } from './order.js';
 
 export const PLUGIN_ID = 'db';
-export const STORAGE_VERSION = 2;
+export const STORAGE_VERSION = 3;
 
 /** 最近目标 / 最近 SQL 的保留条数。 */
 const RECENT_FILES_MAX = 20;
@@ -48,6 +50,8 @@ function migrateStorage(db: PluginDb, _fromVersion: number): number {
       ')',
   );
   db.exec(CREATE_CONNECTIONS_SQL);
+  // 老库里没有这几列（连接串 / 时区 / 超时 / 会话名）：补上，重复调用不会报错。
+  ensureConnectionColumns(db);
   db.exec(CREATE_TARGET_ORDER_SQL);
   return STORAGE_VERSION;
 }
@@ -293,10 +297,12 @@ export default definePlugin({
       const p = paramsOf(raw);
       const id = String(p.id || '').trim();
       if (!id) throw new Error('缺少连接 id');
-      const before = connectionFingerprint(ctx.storage, id);
+      // 旧连接池要按**旧**参数放：连接池的键里含口令，改完再取就取不到旧池了。
+      const before = getConnectionRecord(ctx.storage, id);
+      const beforeKey = connectionFingerprint(ctx.storage, id);
       const view = updateConnection(ctx.storage, id, p);
-      const after = connectionFingerprint(ctx.storage, id);
-      if (before && before !== after) await closePool(configOf(getConnectionRecord(ctx.storage, id)));
+      const afterKey = connectionFingerprint(ctx.storage, id);
+      if (beforeKey && beforeKey !== afterKey) await closePool(configOf(before));
       return view;
     },
 
@@ -343,6 +349,55 @@ export default definePlugin({
       }
       // 没给 id：用表单里的参数直接试（还没登记也能测），不落库。
       return testPostgresConnection(configFromParams(p));
+    },
+
+    /**
+     * 解析一条连接串（不回传口令）。
+     *
+     * 界面拿它把「主机 / 端口 / 用户 / 库名 / schema / SSL / 时区 …」填进表单，
+     * 口令留在服务端：连接串保存后，界面再也看不到原文里的口令。
+     */
+    async connectionsParseLink(ctx, raw) {
+      const p = paramsOf(raw);
+      const link = String(p.link || '').trim();
+      if (!link) throw new Error('连接串为空');
+      const parts = parsePgLink(link);
+      return {
+        host: parts.host,
+        port: parts.port,
+        user: parts.user,
+        database: parts.database,
+        schema: parts.schema,
+        ssl: parts.ssl,
+        timezone: parts.timezone,
+        connectTimeoutMs: parts.connectTimeoutMs,
+        applicationName: parts.applicationName,
+        /** 连接串里有没有口令（只说有没有，不给内容）。 */
+        hasPassword: !!parts.password,
+        /** 认识但不生效的参数名：告诉用户，别让它悄悄消失。 */
+        unknown: parts.unknown,
+        /** 脱敏后的连接串（可回填表单）。 */
+        masked: maskPgLink(link),
+      };
+    },
+
+    /**
+     * 服务器上的 schema 清单。
+     *
+     * 连接登记页用它给用户挑：schema 填错（比如把库名填进去）是「连上了却
+     * 一张表都没有」的头号原因，界面能列出真实 schema 就不会填错。
+     */
+    async connectionsSchemas(ctx, raw) {
+      const p = paramsOf(raw);
+      const id = String(p.id || '').trim();
+      const cfg = id ? configOf(getConnectionRecord(ctx.storage, id)) : configFromParams(p);
+      const schemas = await listSchemasOf(cfg);
+      return schemas.map((item) => ({
+        name: item.name,
+        tables: item.tables,
+        views: item.views,
+        system: item.system,
+      }));
     },
 
     // ── 数据源顺序（入口页 / 设置页拖拽）────────────────────────────────

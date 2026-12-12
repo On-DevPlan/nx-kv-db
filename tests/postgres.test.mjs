@@ -5,7 +5,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { postgresAdapter } from '../src/server/adapters/postgres.ts';
-import { closeAllPools } from '../src/server/postgres.ts';
+import { closeAllPools, listSchemasOf } from '../src/server/postgres.ts';
 import { startPg } from './support/pg-server.mjs';
 
 let pg;
@@ -26,6 +26,7 @@ describe('postgres 适配器 · 概览', () => {
     const info = await postgresAdapter.open({ target });
     assert.equal(info.kind, 'postgres');
     assert.match(info.target, /^postgres:\/\/postgres@127\.0\.0\.1:/);
+    assert.equal(info.schema, 'public', '概览里要带上这次看的 schema');
 
     const users = info.tables.find((t) => t.name === 'public.users');
     assert.ok(users, '应列出 public.users');
@@ -43,6 +44,41 @@ describe('postgres 适配器 · 概览', () => {
 
     const noPk = info.tables.find((t) => t.name === 'public.no_pk');
     assert.equal(noPk.rowid, false, '没有主键 → 没有行地址');
+  });
+});
+
+describe('postgres 适配器 · schema', () => {
+  test('schema 填错时报错，并把服务器上有的 schema 列出来', async () => {
+    // 这是用户实际踩到的坑：把库名填进了 schema 框 → 目录查不到任何东西 →
+    // 界面上只显示「0 表 · 0 视图」，看不出哪里错了。
+    const wrong = { kind: 'postgres', connectionId: 'test', config: { ...pg.config, schema: 'postgres' } };
+    await assert.rejects(
+      () => postgresAdapter.open({ target: wrong }),
+      (err) => {
+        assert.match(err.message, /schema「postgres」在服务器上不存在/);
+        assert.match(err.message, /public/, '报错里要列出服务器上有的 schema');
+        return true;
+      },
+    );
+  });
+
+  test('换 schema 就能看到那个 schema 的表', async () => {
+    const other = { kind: 'postgres', connectionId: 'test', config: { ...pg.config, schema: 'extra' } };
+    const info = await postgresAdapter.open({ target: other });
+    assert.equal(info.schema, 'extra');
+    assert.deepEqual(info.tables.map((t) => t.name), ['extra.notes']);
+  });
+
+  test('能列出服务器上的 schema 清单', async () => {
+    const schemas = await listSchemasOf(pg.config);
+    const names = schemas.map((s) => s.name);
+    assert.ok(names.includes('public'));
+    assert.ok(names.includes('extra'));
+    const extra = schemas.find((s) => s.name === 'extra');
+    assert.equal(extra.tables, 1);
+    assert.equal(extra.system, false);
+    const catalog = schemas.find((s) => s.name === 'pg_catalog');
+    assert.equal(catalog.system, true, '系统 schema 要标出来');
   });
 });
 

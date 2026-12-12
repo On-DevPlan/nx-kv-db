@@ -92,6 +92,141 @@ describe('连接登记', () => {
   });
 });
 
+describe('连接串登记', () => {
+  test('粘一条连接串就把连接参数全填上', () => {
+    const view = addConnection(store.storage, {
+      name: 'dev_ctr',
+      link: 'pgsql:postgres:s3cr3t-pg@tcp(db.internal:5432)/postgres?sslmode=disable&timezone=Asia/Shanghai',
+    });
+    assert.equal(view.host, 'db.internal');
+    assert.equal(view.port, 5432);
+    assert.equal(view.user, 'postgres');
+    assert.equal(view.database, 'postgres');
+    assert.equal(view.schema, 'public', '没写 search_path → 默认 public');
+    assert.equal(view.ssl, false, 'sslmode=disable → 不开 SSL');
+    assert.equal(view.timezone, 'Asia/Shanghai');
+    assert.equal(view.linkKind, 'link');
+  });
+
+  test('口令留在服务端，视图里只有脱敏形态', () => {
+    const view = addConnection(store.storage, {
+      link: 'pgsql:postgres:s3cr3t-pg@tcp(db.internal:5432)/postgres',
+    });
+    assert.equal(view.linkMasked, 'pgsql:postgres:***@tcp(db.internal:5432)/postgres');
+    assert.ok(!JSON.stringify(view).includes('s3cr3t-pg'), '视图里不该看得到口令');
+    const record = getConnectionRecord(store.storage, view.id);
+    assert.equal(record.password, 's3cr3t-pg', '服务端确实拿到了口令');
+    assert.equal(record.link, 'pgsql:postgres:s3cr3t-pg@tcp(db.internal:5432)/postgres');
+  });
+
+  test('连接串里的 search_path 决定 schema（表单没填时）', () => {
+    const view = addConnection(store.storage, {
+      link: 'pgsql:u:p@tcp(h:5432)/d?search_path=tenant_a',
+    });
+    assert.equal(view.schema, 'tenant_a');
+  });
+
+  test('schema 字段填了就以字段为准（连接串不覆盖它）', () => {
+    const view = addConnection(store.storage, {
+      link: 'pgsql:u:p@tcp(h:5432)/d?search_path=tenant_a',
+      schema: 'fake_schema',
+    });
+    assert.equal(view.schema, 'fake_schema');
+  });
+
+  test('连接串里的口令优先于表单口令', () => {
+    const view = addConnection(store.storage, {
+      link: 'pgsql:u:fromlink@tcp(h:5432)/d',
+      password: 'fromform',
+    });
+    assert.equal(configOf(getConnectionRecord(store.storage, view.id)).password, 'fromlink');
+  });
+
+  test('连接串里没口令就沿用表单口令', () => {
+    const view = addConnection(store.storage, {
+      link: 'pgsql:u@tcp(h:5432)/d',
+      password: 'fromform',
+    });
+    assert.equal(configOf(getConnectionRecord(store.storage, view.id)).password, 'fromform');
+  });
+
+  test('改连接时没发 link 字段 → 原样保留', () => {
+    const id = listConnections(store.storage).find((c) => c.linkKind === 'link').id;
+    const before = getConnectionRecord(store.storage, id).link;
+    updateConnection(store.storage, id, { name: '改个名' });
+    assert.equal(getConnectionRecord(store.storage, id).link, before, '连接串不该被抹掉');
+  });
+
+  test('改连接时发回脱敏形态 → 当作没改', () => {
+    const id = listConnections(store.storage).find((c) => c.linkKind === 'link').id;
+    const before = getConnectionRecord(store.storage, id).link;
+    const masked = getConnectionRecord(store.storage, id).linkMasked;
+    updateConnection(store.storage, id, { link: masked, host: 'ignored.example' });
+    const record = getConnectionRecord(store.storage, id);
+    assert.equal(record.link, before, '连接串原文不该被脱敏形态覆盖');
+    assert.equal(record.host, 'db.internal', '连接参数以连接串为准');
+  });
+
+  test('改连接时发了新连接串 → 重新解析', () => {
+    const id = listConnections(store.storage).find((c) => c.linkKind === 'link').id;
+    const view = updateConnection(store.storage, id, {
+      link: 'postgres://app:newpass@db.local:6543/shop?sslmode=require',
+    });
+    assert.equal(view.host, 'db.local');
+    assert.equal(view.port, 6543);
+    assert.equal(view.database, 'shop');
+    assert.equal(view.ssl, true);
+    assert.equal(configOf(getConnectionRecord(store.storage, id)).password, 'newpass');
+  });
+
+  test('改连接时发了空串 → 清掉连接串，回到字段说了算', () => {
+    const id = listConnections(store.storage).find((c) => c.linkKind === 'link').id;
+    const view = updateConnection(store.storage, id, {
+      link: '',
+      host: 'plain.example',
+      port: 5555,
+      user: 'u2',
+      database: 'd2',
+    });
+    assert.equal(view.linkKind, 'none');
+    assert.equal(view.host, 'plain.example');
+    assert.equal(view.port, 5555);
+  });
+
+  test('连接串解析不出来就报错，别存半截', () => {
+    assert.throws(() => addConnection(store.storage, { link: 'mysql:u:p@tcp(h:3306)/d' }), /pgsql/);
+  });
+});
+
+describe('连接表结构升级', () => {
+  test('老库补列后新连接能用连接串', () => {
+    // 模拟老库：只有最初那几列。
+    const legacy = openTestStorage();
+    legacy.storage.exec(
+      'CREATE TABLE kvdb_connections (' +
+        'id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, ' +
+        'user TEXT NOT NULL, password TEXT NOT NULL DEFAULT "", password_env TEXT NOT NULL DEFAULT "", ' +
+        'database TEXT NOT NULL, schema_name TEXT NOT NULL DEFAULT "public", ssl INTEGER NOT NULL DEFAULT 0, ' +
+        'sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ' +
+        'deleted_at INTEGER NOT NULL DEFAULT 0)',
+    );
+    try {
+      plugin.migrateStorage(legacy.storage, 2);
+      const cols = legacy.storage.all('PRAGMA table_info(kvdb_connections)').map((r) => r.name);
+      assert.ok(cols.includes('link'), '应补上 link 列');
+      assert.ok(cols.includes('timezone'));
+      assert.ok(cols.includes('connect_timeout'));
+      assert.ok(cols.includes('application_name'));
+      const view = addConnection(legacy.storage, { link: 'pgsql:u:p@tcp(h:5432)/d' });
+      assert.equal(view.linkKind, 'link');
+      // 迁移重复跑也不该报错。
+      plugin.migrateStorage(legacy.storage, 2);
+    } finally {
+      legacy.close();
+    }
+  });
+});
+
 describe('回收箱', () => {
   test('删除是软删：能撤回，也能彻底删', () => {
     const id = listConnections(store.storage)[0].id;

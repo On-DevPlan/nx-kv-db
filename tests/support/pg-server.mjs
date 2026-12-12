@@ -55,6 +55,9 @@ export async function startPg() {
       ('Bob', 'bob@example.com', 25, NULL);
     INSERT INTO posts(user_id, title) VALUES (1, 'hello'), (1, 'world'), (2, 'third');
     INSERT INTO no_pk(val) VALUES ('x'), ('y');
+    CREATE SCHEMA extra;
+    CREATE TABLE extra.notes (id serial PRIMARY KEY, body text);
+    INSERT INTO extra.notes(body) VALUES ('hi');
   `);
 
   const port = await freePort();
