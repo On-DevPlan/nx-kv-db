@@ -55,6 +55,9 @@ postgres://用户:口令@主机:端口/库名?sslmode=disable&timezone=Asia/Shan
 
 ![正常工作台：列出连接里的表](docs/screenshots/postgres-tables.png)
 
+> 截图里的库是**本机的演示数据**（跑在 loopback 上的假 PostgreSQL，表名与地址都是假的），
+> 用来说明界面长什么样；仓库里不出现任何真实环境的地址、库名与表名。
+
 
 ## 安装
 
