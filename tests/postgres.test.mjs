@@ -5,6 +5,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { postgresAdapter } from '../src/server/adapters/postgres.ts';
+import { countsOfMany } from '../src/server/pg-catalog.ts';
 import { closeAllPools, listSchemasOf } from '../src/server/postgres.ts';
 import { startPg } from './support/pg-server.mjs';
 
@@ -44,6 +45,45 @@ describe('postgres 适配器 · 概览', () => {
 
     const noPk = info.tables.find((t) => t.name === 'public.no_pk');
     assert.equal(noPk.rowid, false, '没有主键 → 没有行地址');
+  });
+});
+
+describe('postgres 适配器 · 目录批量查询', () => {
+  test('概览里的行数与列都对（批量查出来的结果要跟逐表查一致）', async () => {
+    const info = await postgresAdapter.open({ target });
+    const users = info.tables.find((t) => t.name === 'public.users');
+    assert.equal(users.count, 2, '表要有行数');
+    assert.equal(users.columns.length, 5, 'users 有 5 列');
+    assert.equal(users.columns.find((c) => c.name === 'id').pk, true, '主键要标出来');
+
+    const view = info.views.find((v) => v.name === 'public.user_view');
+    assert.equal(view.count, 2, '视图也要有行数');
+    assert.equal(view.columns.length, 2, '视图的列也要在');
+
+    const noPk = info.tables.find((t) => t.name === 'public.no_pk');
+    assert.equal(noPk.count, 2, '没有主键的表也要有行数');
+    assert.equal(noPk.rowid, false);
+  });
+
+  test('整批统计失败时退回逐表统计（一张表慢不能把整批拖没）', async () => {
+    // 假 client：批量那条（UNION ALL）语句报错，逐表的 count 给数。
+    const calls = [];
+    const fake = {
+      query: async (sql) => {
+        calls.push(String(sql));
+        if (/UNION ALL/i.test(String(sql))) throw new Error('这一批不行');
+        if (/^SELECT count\(\*\)/i.test(String(sql))) return { rows: [{ n: '7' }] };
+        return { rows: [] };
+      },
+    };
+    const rels = [
+      { schema: 'public', name: 'a', display: 'public.a', type: 'table', oid: 1 },
+      { schema: 'public', name: 'b', display: 'public.b', type: 'table', oid: 2 },
+    ];
+    const out = await countsOfMany(fake, rels);
+    assert.equal(out.get(1)?.count, 7, '退回逐表统计后仍有行数');
+    assert.equal(out.get(2)?.count, 7);
+    assert.ok(calls.some((s) => /^SELECT count/i.test(s)), '确实退回逐表统计了');
   });
 });
 

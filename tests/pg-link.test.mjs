@@ -91,6 +91,72 @@ describe('连接串 · postgres:// 形式', () => {
   });
 });
 
+describe('连接串 · GoFrame 原样（不带协议前缀）', () => {
+  test('用户:口令@tcp(主机:端口)/库名 —— 用户那条真实配置就是这么粘的', () => {
+    // 这就是用户贴过来的形状：GoFrame 的 DSN 没有协议前缀，
+    // 「postgres」是用户名，不是协议名。解析错的表现是「连不上」或「连上但没表」。
+    const parts = parsePgLink(
+      'postgres:s3cr3t-pg@tcp(203.0.113.10:5432)/postgres?sslmode=disable&timezone=Asia/Shanghai',
+    );
+    assert.equal(parts.user, 'postgres', 'postgres 是用户名');
+    assert.equal(parts.password, 's3cr3t-pg');
+    assert.equal(parts.host, '203.0.113.10');
+    assert.equal(parts.port, 5432);
+    assert.equal(parts.database, 'postgres');
+    assert.equal(parts.schema, 'public');
+    assert.equal(parts.ssl, false);
+    assert.equal(parts.timezone, 'Asia/Shanghai');
+  });
+
+  test('别的用户名也一样解', () => {
+    const parts = parsePgLink('app:secret@tcp(db.internal:5432)/shop');
+    assert.equal(parts.user, 'app');
+    assert.equal(parts.password, 'secret');
+    assert.equal(parts.host, 'db.internal');
+    assert.equal(parts.database, 'shop');
+  });
+
+  test('没端口默认 5432', () => {
+    const parts = parsePgLink('app:secret@tcp(db.internal)/shop');
+    assert.equal(parts.port, 5432);
+  });
+
+  test('口令里带冒号：只在第一个冒号处切', () => {
+    const parts = parsePgLink('app:pa:ss@tcp(127.0.0.1:5432)/shop');
+    assert.equal(parts.user, 'app');
+    assert.equal(parts.password, 'pa:ss');
+  });
+
+  test('口令里带 @：按最后一个 @ 定位地址', () => {
+    const parts = parsePgLink('app:p@ss@tcp(127.0.0.1:5432)/shop');
+    assert.equal(parts.user, 'app');
+    assert.equal(parts.password, 'p@ss');
+  });
+});
+
+describe('连接串 · postgres: 前缀 + tcp(...)', () => {
+  test('前缀后面有冒号 → 前缀当协议', () => {
+    const parts = parsePgLink('postgres:app:secret@tcp(db.internal:5432)/shop');
+    assert.equal(parts.user, 'app');
+    assert.equal(parts.password, 'secret');
+    assert.equal(parts.host, 'db.internal');
+    assert.equal(parts.database, 'shop');
+  });
+
+  test('前缀后面没冒号 → 前缀是用户名的一部分', () => {
+    // 「postgres:口令@tcp(...)」：postgres 是用户名（口令才六位数字这种）。
+    const parts = parsePgLink('postgres:s3cr3t-pg@tcp(db.internal:5432)/shop');
+    assert.equal(parts.user, 'postgres');
+    assert.equal(parts.password, 's3cr3t-pg');
+  });
+
+  test('postgresql: 前缀也一样', () => {
+    const parts = parsePgLink('postgresql:app:secret@tcp(db.internal:5432)/shop');
+    assert.equal(parts.user, 'app');
+    assert.equal(parts.password, 'secret');
+  });
+});
+
 describe('连接串 · 参数映射', () => {
   test('sslmode：require 族开 SSL，disable / allow / prefer 关', () => {
     assert.equal(parsePgLink('postgres://u:p@h/d?sslmode=require').ssl, true);
@@ -156,6 +222,25 @@ describe('连接串 · 脱敏', () => {
     const masked = maskPgLink('pgsql:app:p@ss@tcp(h:5432)/d');
     assert.ok(!masked.includes('p@ss'), `脱敏后不该看得到口令：${masked}`);
   });
+
+  test('GoFrame 原样的连接串也要脱敏（这里最容易漏）', () => {
+    // 这一形态没有 pgsql: / postgres:// 前缀，早先的脱敏正则认不出来，
+    // 口令会原样回到界面上 —— 所以脱敏必须按位置做，不能靠「认出整条串」。
+    const masked = maskPgLink('postgres:s3cr3t-pg@tcp(203.0.113.10:5432)/postgres?sslmode=disable');
+    assert.ok(!masked.includes('s3cr3t-pg'), `脱敏后不该看得到口令：${masked}`);
+    assert.ok(masked.includes('tcp(203.0.113.10:5432)/postgres'), '地址要留着：' + masked);
+  });
+
+  test('裸写法（用户自己起的名）的口令也要脱敏', () => {
+    const masked = maskPgLink('app:s3cr3t-pg@tcp(203.0.113.10:5432)/postgres');
+    assert.ok(!masked.includes('s3cr3t-pg'), `脱敏后不该看得到口令：${masked}`);
+    assert.ok(masked.startsWith('app:***'), masked);
+  });
+
+  test('脱敏是幂等的（界面把脱敏串带回来，不能当成新口令）', () => {
+    const once = maskPgLink('postgres:s3cr3t-pg@tcp(db.internal:5432)/shop?sslmode=disable');
+    assert.equal(maskPgLink(once), once);
+  });
 });
 
 describe('连接串 · 转成连接参数', () => {
@@ -168,9 +253,11 @@ describe('连接串 · 转成连接参数', () => {
     assert.equal(cfg.timezone, 'Asia/Shanghai');
   });
 
-  test('isPgLink 认得两种形式', () => {
+  test('isPgLink 认得几种形式', () => {
     assert.equal(isPgLink('pgsql:u:p@tcp(h:5432)/d'), true);
     assert.equal(isPgLink('postgres://u:p@h/d'), true);
+    assert.equal(isPgLink('u:p@tcp(h:5432)/d'), true, 'GoFrame 原样（无前缀）');
+    assert.equal(isPgLink('postgres:p@tcp(h:5432)/d'), true);
     assert.equal(isPgLink('127.0.0.1'), false);
   });
 });

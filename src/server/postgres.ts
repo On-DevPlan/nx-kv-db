@@ -29,7 +29,9 @@ import {
 } from './pg-core.js';
 import {
   columnsOf,
+  columnsOfMany,
   countOf,
+  countsOfMany,
   ddlOf,
   foreignKeysOf,
   indexesOf,
@@ -59,17 +61,23 @@ export async function inspectPostgres(cfg: PgConnectionConfig): Promise<DbOvervi
   return withClient(cfg, async (client) => {
     await assertSchemaExists(client, cfg.schema);
     const rels = await listRelations(client, cfg);
+    // 列与行数都批量取：逐表查的话，表一多光往返就能拖到十几秒，
+    // 界面上表现是「加载半天，然后一张表都没有」—— 用户会以为库里没东西。
+    const columns = await columnsOfMany(client, rels);
+    const counts = await countsOfMany(client, rels);
     const tables: DbTableInfo[] = [];
     const views: DbTableInfo[] = [];
     for (const rel of rels) {
       const item: DbTableInfo = { name: rel.display, type: rel.type, count: 0, columns: [], rowid: false };
       try {
-        const { columns } = await columnsOf(client, rel);
-        item.columns = columns;
-        item.rowid = rel.type === 'table' && columns.some((c) => c.pk);
-        const counted = await countOf(client, rel);
-        item.count = counted.count;
-        if (counted.error) item.error = counted.error;
+        const cols = columns.get(rel.oid) || [];
+        item.columns = cols;
+        item.rowid = rel.type === 'table' && cols.some((c) => c.pk);
+        const counted = counts.get(rel.oid);
+        if (counted) {
+          item.count = counted.count;
+          if (counted.error) item.error = counted.error;
+        }
       } catch (e) {
         item.error = errMsg(e);
       }

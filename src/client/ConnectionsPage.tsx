@@ -4,7 +4,8 @@
 // 列表口径：筛选框 → 连接列表 → **末位是「添加」**；行首有拖拽手柄（可排序）。
 // 删除不反复确认：软删进回收箱，顶部给「撤回」。
 //
-// 两种填法：逐字段填，或直接粘一条连接串（pgsql:… / postgres://…）。
+// 两种填法：逐字段填，或直接粘一条连接串（GoFrame 原样的 用户:口令@tcp(主机:端口)/库名、
+// pgsql:… / postgres://…）。
 // 连接串在场时它是连接参数的唯一真相，下面的字段变成只读预览；schema 例外 ——
 // 它是插件自己的概念（列哪些表），始终可以单独改。
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -495,7 +496,7 @@ export default function ConnectionsPage({ api }: { api: PluginClientApi }) {
                   className="kvdb-input kvdb-input-sm"
                   value={form.link}
                   spellCheck={false}
-                  placeholder="pgsql:用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai"
+                  placeholder="用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai（也认 pgsql:… / postgres://…）"
                   onChange={(e) => patch({ link: e.target.value })}
                 />
                 <button type="button" className="kvdb-btn kvdb-btn-sm" onClick={() => void parseLink()} disabled={busy}>

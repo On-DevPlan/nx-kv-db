@@ -1,12 +1,18 @@
 // PostgreSQL 连接串解析：把一整条连接串拆成插件用的连接参数。
 //
-// 支持两种形式（go-ah / GoFrame 的惯用写法与标准 URL 写法）：
+// 支持四种形式（go-ah / GoFrame 的惯用写法与标准 URL 写法）：
+//   用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai   ← GoFrame 原样
 //   pgsql:用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai
+//   postgres:用户:口令@tcp(主机:端口)/库名?sslmode=disable&timezone=Asia/Shanghai
 //   postgres://用户:口令@主机:端口/库名?sslmode=disable&timezone=Asia/Shanghai
 //
 // 为什么要自己做这件事：插件的连接登记是「字段式」的，而实际配置里最常出现的
 // 恰恰是一整条连接串。让用户粘一次，比让他把主机 / 端口 / 库名逐个抄一遍可靠 ——
 // 抄错一个字符的表现往往是「连上了，但一张表都没有」，而不是报错。
+//
+// 「postgres:」前缀有歧义：「postgres」本身也常是用户名。所以判据是**前缀后面
+// 还有没有冒号**：有（用户:口令 两段）才当协议前缀，没有就当用户名的一部分 ——
+// 「postgres:口令@tcp(主机:端口)/库名」按「用户 postgres」解，而不是「用户 口令」。
 //
 // 口令只在本模块内部流转：解析结果里的 password 进服务端存储，不回传界面。
 // 展示给界面的一律是脱敏形态（maskPgLink）。
@@ -57,10 +63,24 @@ const HOST_RE = /^[A-Za-z0-9._-]+$/;
 /** IPv6（至少两段，允许 :: 这样的压缩写法）。 */
 const HOST_V6_RE = /^[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}$/;
 
+/**
+ * 明确不是 PostgreSQL 的协议前缀。
+ *
+ * GoFrame 的 DSN 形状对所有数据库都一样（用户:口令@tcp(主机:端口)/库名），
+ * 所以「不带前缀」这一形式没法靠形状认出 MySQL 来。但**带**前缀的能：
+ * mysql:… 明确不是 PostgreSQL，直接说清楚比连上去再报错好。
+ */
+const NON_PG_SCHEMES = new Set(['mysql', 'mariadb', 'mongodb', 'redis', 'mssql', 'oracle', 'sqlite']);
+
 /** 判断是不是本插件认识的连接串形式。 */
 export function isPgLink(raw: string): boolean {
   const text = String(raw || '').trim();
-  return /^(pgsql|postgres|postgresql):/i.test(text);
+  if (!text) return false;
+  // pgsql: / postgres: / postgresql:（含 postgres:// 这种 URL 形态）。
+  if (/^(pgsql|postgres|postgresql):/i.test(text)) return true;
+  // 裸 GoFrame 写法：用户:口令@tcp(主机:端口)/库名（协议前缀省略）。
+  // 只看「有没有 @tcp(」：口令里也可能带 @，按前缀匹配会认不出来。
+  return /@(tcp|unix)\(/i.test(text);
 }
 
 /** 连接串里没有口令时返回空串；口令只在本模块内部流转。 */
@@ -218,6 +238,27 @@ function applyParams(parts: PgLinkParts, params: URLSearchParams): void {
 }
 
 /**
+ * tcp 形式里，「开头那段是不是协议前缀」的判断。
+ *
+ * pgsql: 一定是协议前缀。postgres: / postgresql: 不一定 —— 「postgres」本身
+ * 常是用户名，所以看**前缀后面还有没有冒号**（用户:口令 两段才算协议）。
+ * 判断范围只限 userinfo 段（第一个括号之前）：端口里的冒号不算数。
+ */
+function tcpBodyOf(head: string): string {
+  const pg = /^pgsql:/i.exec(head);
+  if (pg) return head.slice(pg[0].length);
+  const other = /^(postgres|postgresql):/i.exec(head);
+  if (!other) return head;
+  const rest = head.slice(other[0].length);
+  const addrStart = rest.indexOf('(');
+  const userinfoPart = addrStart >= 0 ? rest.slice(0, addrStart) : rest;
+  const at = userinfoPart.lastIndexOf('@');
+  const userinfo = at >= 0 ? userinfoPart.slice(0, at) : userinfoPart;
+  // userinfo 里没有冒号 → 开头那段是用户名，不是协议。
+  return userinfo.includes(':') ? rest : head;
+}
+
+/**
  * 解析一条 PostgreSQL 连接串。
  *
  * 解析不出来就抛错（带原因），不返回半截结果 —— 半截连接串连上去的样子是
@@ -226,6 +267,12 @@ function applyParams(parts: PgLinkParts, params: URLSearchParams): void {
 export function parsePgLink(raw: string): PgLinkParts {
   const text = String(raw || '').trim();
   if (!text) throw new Error('连接串为空');
+
+  // 明确是别的数据库的协议：当场说清楚，别让它连上去再报错。
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(text);
+  if (scheme && NON_PG_SCHEMES.has(scheme[1]!.toLowerCase())) {
+    throw new Error(`连接串是 ${scheme[1]} 的写法；本插件只认 pgsql（PostgreSQL）的连接串`);
+  }
 
   const qIndex = text.indexOf('?');
   const query = qIndex >= 0 ? text.slice(qIndex + 1) : '';
@@ -236,20 +283,23 @@ export function parsePgLink(raw: string): PgLinkParts {
   let port = PG_DEFAULT_PORT;
   let database = '';
 
-  if (/^pgsql:/i.test(head)) {
-    const parsed = parsePgsqlForm(head.slice('pgsql:'.length));
-    userinfo = parsed.userinfo;
-    host = parsed.host;
-    port = parsed.port;
-    database = parsed.database;
-  } else if (/^postgres(ql)?:\/\//i.test(head)) {
+  if (/^postgres(ql)?:\/\//i.test(head)) {
     const parsed = parseUrlForm(head);
     userinfo = parsed.userinfo;
     host = parsed.host;
     port = parsed.port;
     database = parsed.database;
+  } else if (/^pgsql:/i.test(head) || /^(postgres|postgresql):/i.test(head) || /@(tcp|unix)\(/i.test(head)) {
+    // tcp 形式：pgsql: 前缀 / postgres: 前缀 / 什么都不带（GoFrame 原样）。
+    const parsed = parsePgsqlForm(tcpBodyOf(head));
+    userinfo = parsed.userinfo;
+    host = parsed.host;
+    port = parsed.port;
+    database = parsed.database;
   } else {
-    throw new Error('连接串要长成 pgsql:用户:口令@tcp(主机:端口)/库名 或 postgres://用户:口令@主机:端口/库名');
+    throw new Error(
+      '连接串要长成 用户:口令@tcp(主机:端口)/库名、pgsql:… 或 postgres://用户:口令@主机:端口/库名',
+    );
   }
 
   const { user, password } = splitUserInfo(userinfo);
@@ -282,15 +332,33 @@ export function parsePgLink(raw: string): PgLinkParts {
  * 连接串的脱敏形态：口令换成 ***。
  *
  * 界面只看得见这个 —— 连接串原文（含口令）留在服务端的库里。
+ *
+ * 脱敏按位置做，不靠「认出整条连接串」：先定位最后一个 @（口令里带 @ 时也是它
+ * 之前的那个才对），再把 userinfo 段里**第一个冒号之后**的内容整段换成 ***。
+ * 认不出来的连接串也要脱敏 —— 宁可多遮一点，也不许漏出口令。
  */
 export function maskPgLink(raw: string): string {
   const text = String(raw || '');
-  // 口令段用贪婪匹配：口令里带 @ 时，按**最后一个** @ 定位地址。
-  const pgsql = /^(pgsql:)([^:]*):(.*)(@tcp\()(.*)$/s.exec(text);
-  if (pgsql) return `${pgsql[1]}${pgsql[2]}:***${pgsql[4]}${pgsql[5]}`;
-  const url = /^(postgres(?:ql)?:\/\/)([^:]*):(.*)(@)(.*)$/s.exec(text);
-  if (url) return `${url[1]}${url[2]}:***${url[4]}${url[5]}`;
-  return text;
+  const at = text.lastIndexOf('@');
+  if (at < 0) return text;
+  const head = text.slice(0, at);
+  const tail = text.slice(at);
+  // 协议前缀：只有「去掉前缀后 userinfo 里还有冒号」才当协议，
+  // 否则「pgsql:口令@tcp(...)」这种会被当成「用户 pgsql」。
+  const url = /^(postgres(?:ql)?:\/\/)/.exec(head);
+  const tcp = /^pgsql:/.exec(head);
+  let prefix = '';
+  let userinfo = head;
+  if (url) {
+    prefix = url[0];
+    userinfo = head.slice(prefix.length);
+  } else if (tcp && head.slice(tcp[0].length).includes(':')) {
+    prefix = tcp[0];
+    userinfo = head.slice(prefix.length);
+  }
+  const colon = userinfo.indexOf(':');
+  if (colon < 0) return text; // 没有口令段，没什么可遮的
+  return `${prefix}${userinfo.slice(0, colon)}:***${tail}`;
 }
 
 /** 连接串 → 连接参数（口令在这里被带出来，只给服务端用）。 */

@@ -17,6 +17,8 @@ export const PG_MAX_LIMIT = 500;
 export const PG_MAX_QUERY_LIMIT = 1000;
 /** 统计行数的超时（毫秒）：大表不至于把整个概览拖死。 */
 export const PG_COUNT_TIMEOUT_MS = 5000;
+/** 一条语句里合并统计多少张表（概览批量数行数用）。 */
+export const PG_COUNT_CHUNK_SIZE = 25;
 
 // 时间戳按**原始文本**取回：驱动默认解析成 JS Date，微秒会被截成毫秒，
 // 拿它当主键定位会 changed=0。原始文本保留全部精度，界面直接显示也更好读。

@@ -144,7 +144,7 @@ export interface PgConnection {
 export interface PgConnectionForm {
   id?: string;
   name: string;
-  /** 连接串原文（pgsql:… / postgres://…）；服务端存原文，界面只看得见脱敏形态。 */
+  /** 连接串原文（GoFrame 写法 / pgsql:… / postgres://…）；服务端存原文，界面只看得见脱敏形态。 */
   link: string;
   host: string;
   port: number;

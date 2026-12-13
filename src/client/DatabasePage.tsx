@@ -23,6 +23,8 @@ const TABS: Array<{ key: TabKey; label: string }> = [
 
 const SIDE_MIN = 180;
 const SIDE_MAX = 520;
+/** 打开概览的 RPC 超时（毫秒）：宿主默认 30s，大库概览要更久。 */
+const OPEN_TIMEOUT_MS = 120_000;
 
 export default function DatabasePage({ api }: { api: PluginClientApi }) {
   const target = useTarget();
@@ -41,12 +43,30 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
 
   const params = useMemo(() => (target ? targetParams(target) : null), [target]);
 
+  /**
+   * 打开概览。
+   *
+   * 宿主对插件 RPC 默认 30s 超时；概览在大库上（几千张表要统计行数）可能更久，
+   * 所以这里显式放宽 —— 宿主的 rpc 第三个参数就是 timeoutMs（SDK 的类型没写它）。
+   */
+  const rpcOverview = useCallback(
+    (p: Record<string, string>) =>
+      (
+        api.rpc as unknown as (
+          method: string,
+          params: unknown,
+          opts?: { timeoutMs?: number },
+        ) => Promise<DbOverview>
+      )('open', p, { timeoutMs: OPEN_TIMEOUT_MS }),
+    [api],
+  );
+
   const open = useCallback(async () => {
     if (!params) return;
     setBusy(true);
     setError('');
     try {
-      const data = await api.rpc<DbOverview>('open', params);
+      const data = await rpcOverview(params);
       const first = data.tables[0] ?? data.views[0] ?? null;
       setOverview(data);
       setSelectedName(first ? first.name : '');
@@ -57,7 +77,7 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
     } finally {
       setBusy(false);
     }
-  }, [api, params]);
+  }, [rpcOverview, params]);
 
   useEffect(() => {
     if (!target) return;
@@ -69,7 +89,7 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
   const refreshOverview = useCallback(async () => {
     if (!params) return;
     try {
-      const data = await api.rpc<DbOverview>('open', params);
+      const data = await rpcOverview(params);
       setOverview(data);
       const all = [...data.tables, ...data.views];
       if (!all.some((table) => table.name === selectedName)) {
@@ -79,7 +99,7 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
     } catch (e) {
       setError(errText(e));
     }
-  }, [api, params, selectedName]);
+  }, [rpcOverview, params, selectedName]);
 
   const tables = useMemo<TableInfo[]>(() => (overview ? [...overview.tables, ...overview.views] : []), [overview]);
   const selected = useMemo(() => tables.find((table) => table.name === selectedName) ?? null, [tables, selectedName]);
@@ -88,6 +108,20 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
     if (!keyword) return tables;
     return tables.filter((table) => table.name.toLowerCase().includes(keyword));
   }, [tables, filter]);
+
+  // 还在加载：别把「还没加载完」说成「没有匹配的表 / 视图」。
+  // 远程库打开要几百毫秒到十几秒，这中间用户看到的就是这句话。
+  const loading = busy && !overview;
+  /** 侧栏空状态的一句话：区分「在加载」「打不开」「这个 schema 真的没表」「筛选没命中」。 */
+  const emptyText = loading
+    ? '正在加载表 / 视图…'
+    : !overview
+      ? error
+        ? '打开失败，看上面的提示'
+        : '没有表 / 视图'
+      : tables.length === 0
+        ? `schema「${overview.schema || 'public'}」里没有表 / 视图`
+        : '没有匹配的表 / 视图';
 
   // 拽线：拖动分隔条改左栏宽度。
   const layoutRef = useRef<HTMLDivElement | null>(null);
@@ -161,6 +195,11 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
                   </>
                 ) : null}
               </>
+            ) : loading ? (
+              <>
+                <span className="kvdb-dot" />
+                正在加载…
+              </>
             ) : null}
           </p>
         </div>
@@ -199,7 +238,7 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
                 <span className="kvdb-table-count">{table.count.toLocaleString()}</span>
               </button>
             ))}
-            {!shown.length ? <div className="kvdb-muted kvdb-side-empty">没有匹配的表 / 视图</div> : null}
+            {!shown.length ? <div className="kvdb-muted kvdb-side-empty">{emptyText}</div> : null}
             {/* 列表末位恒是「添加」——这里加的是新表 */}
             <button
               type="button"
@@ -266,7 +305,7 @@ export default function DatabasePage({ api }: { api: PluginClientApi }) {
                 onMutated={() => void refreshOverview()}
               />
             ) : !selected ? (
-              <div className="kvdb-empty">选择左侧的表或视图</div>
+              <div className="kvdb-empty">{loading ? '正在打开数据库…' : '选择左侧的表或视图'}</div>
             ) : tab === 'data' ? (
               <DataTab
                 key={`data:${selected.name}`}
